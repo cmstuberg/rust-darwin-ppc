@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""ppc-remote-cc: a "cc" for rustc's powerpc-apple-darwin links, run on a PowerPC Mac.
+
+Use as `linker` for the powerpc-apple-darwin target when cross-building on a
+Mac that has no PowerPC Mach-O linker. It copies the link's inputs that live
+under this Mac's home directory to a mirror tree on the PowerPC Mac, runs the
+PowerPC Mac's compiler driver there with the same arguments (paths rewritten),
+and copies the output back. System and MacPorts paths (/opt/local/lib, ...)
+mean the PowerPC Mac's own.
+
+Environment:
+  PPC_LINK_HOST    ssh host of the PowerPC Mac (required)
+  PPC_LINK_MIRROR  absolute mirror directory on it (default /tmp/ppc-rmirror)
+  PPC_LINK_CC      compiler driver there (default /opt/local/bin/gcc-mp-15)
+"""
+import os, shlex, subprocess, sys
+HOST = os.environ.get("PPC_LINK_HOST") or sys.exit("ppc-remote-cc: set PPC_LINK_HOST")
+MIRROR = os.environ.get("PPC_LINK_MIRROR", "/tmp/ppc-rmirror")
+CC = os.environ.get("PPC_LINK_CC", "/opt/local/bin/gcc-mp-15")
+HOME = os.path.expanduser("~")
+
+def local(p):
+    return p.startswith(HOME + "/")
+
+def expand(args):
+    out = []
+    for a in args:
+        if a.startswith("@") and os.path.isfile(a[1:]):
+            out += shlex.split(open(a[1:]).read())
+        else:
+            out.append(a)
+    return out
+
+args = expand(sys.argv[1:])
+files, dirs, output, new = set(), set(), None, []
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "-o":
+        output = os.path.abspath(args[i + 1]); new += ["-o", MIRROR + output]; i += 2; continue
+    if a.startswith("-L") and len(a) > 2:
+        d = os.path.abspath(a[2:])
+        if os.path.isdir(d) and local(d): dirs.add(d); new.append("-L" + MIRROR + d)
+        else: new.append(a)
+        i += 1; continue
+    if a == "-L":
+        d = os.path.abspath(args[i + 1])
+        if local(d): dirs.add(d); new += ["-L", MIRROR + d]
+        else: new += ["-L", d]
+        i += 2; continue
+    if not a.startswith("-") and os.path.isfile(a) and local(os.path.abspath(a)):
+        p = os.path.abspath(a); files.add(p); new.append(MIRROR + p); i += 1; continue
+    if a.startswith("-Wl,"):
+        parts = a[4:].split(",")
+        for k, part in enumerate(parts):
+            if part.startswith("/") and os.path.isfile(part) and local(part):
+                files.add(part); parts[k] = MIRROR + part
+        new.append("-Wl," + ",".join(parts)); i += 1; continue
+    new.append(a); i += 1
+
+for d in dirs:
+    for n in os.listdir(d):
+        if n.endswith((".a", ".dylib", ".rlib", ".o")):
+            p = os.path.join(d, n)
+            if os.path.isfile(p): files.add(p)
+
+lst = "\n".join(sorted(f.lstrip("/") for f in files))
+r = subprocess.run(["rsync", "-a", "--timeout=120", "--rsync-path=/usr/bin/rsync", "--files-from=-",
+                    "--relative", "/", "%s:%s/" % (HOST, MIRROR)], input=lst.encode())
+if r.returncode:
+    sys.exit("ppc-remote-cc: copying inputs failed (%d)" % r.returncode)
+if output:
+    subprocess.run(["ssh", HOST, "mkdir -p " + shlex.quote(MIRROR + os.path.dirname(output))], check=True)
+r = subprocess.run(["ssh", HOST, " ".join(shlex.quote(x) for x in [CC] + new)])
+if r.returncode:
+    sys.exit(r.returncode)
+if output:
+    r = subprocess.run(["rsync", "-a", "--timeout=120", "--rsync-path=/usr/bin/rsync",
+                        "%s:%s" % (HOST, MIRROR + output), output])
+    sys.exit(r.returncode)

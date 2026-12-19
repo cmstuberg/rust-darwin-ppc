@@ -1,0 +1,61 @@
+From 7eeb0bed32ea7ca639baecdfb37978482ee9a637 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 02:11:38 -0700
+Subject: [PATCH 10/13] rustc: PowerPC-hosted rustc on Mac OS X 10.5
+
+Metadata in __DATA,__rustc on PowerPC Mach-O: ld64-97 drops sections whose names start with a dot (the reader accepts both). rustc_llvm links GCC libstdc++ for powerpc-apple-darwin, as its LLVM is built with it.
+---
+ compiler/rustc_codegen_ssa/src/back/metadata.rs | 13 ++++++++++++-
+ compiler/rustc_llvm/build.rs                    |  5 ++++-
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/compiler/rustc_codegen_ssa/src/back/metadata.rs b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+index b5f6767d3..fb63258bd 100644
+--- a/compiler/rustc_codegen_ssa/src/back/metadata.rs
++++ b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+@@ -119,7 +119,10 @@ pub(super) fn search_for_section<'a>(
+         // not forward the error along here.
+         return Ok(bytes);
+     };
++    // ld64 on Mac OS X 10.5 drops sections whose names start with a dot, so
++    // PowerPC Mach-O dylibs carry the metadata in `__rustc` instead.
+     file.section_by_name(section)
++        .or_else(|| if section == ".rustc" { file.section_by_name("__rustc") } else { None })
+         .ok_or_else(|| format!("no `{}` section in '{}'", section, path.display()))?
+         .data()
+         .map_err(|e| format!("failed to read {} section in '{}': {}", section, path.display(), e))
+@@ -594,9 +597,17 @@ pub fn create_compressed_metadata_file(
+     if file.format() == BinaryFormat::Xcoff {
+         return create_compressed_metadata_file_for_xcoff(file, &packed_metadata, symbol_name);
+     }
++    // ld64 on Mac OS X 10.5 (PowerPC) silently drops sections whose names start
++    // with a dot; the reader also accepts `__rustc`.
++    let section_name: &[u8] =
++        if file.format() == BinaryFormat::MachO && sess.target.arch == Arch::PowerPC {
++            b"__rustc"
++        } else {
++            b".rustc"
++        };
+     let section = file.add_section(
+         file.segment_name(StandardSegment::Data).to_vec(),
+-        b".rustc".to_vec(),
++        section_name.to_vec(),
+         SectionKind::ReadOnlyData,
+     );
+     match file.format() {
+diff --git a/compiler/rustc_llvm/build.rs b/compiler/rustc_llvm/build.rs
+index c58dd64cc..5f19b0574 100644
+--- a/compiler/rustc_llvm/build.rs
++++ b/compiler/rustc_llvm/build.rs
+@@ -385,7 +385,10 @@ fn main() {
+     let llvm_static_stdcpp = tracked_env_var_os("LLVM_STATIC_STDCPP");
+     let llvm_use_libcxx = tracked_env_var_os("LLVM_USE_LIBCXX");
+ 
+-    let stdcppname = if target.contains("openbsd") {
++    let stdcppname = if target.starts_with("powerpc-apple-darwin") {
++        // LLVM for Mac OS X 10.5 PowerPC is built with GCC 15's libstdc++.
++        "stdc++"
++    } else if target.contains("openbsd") {
+         if target.contains("sparc64") { "estdc++" } else { "c++" }
+     } else if target.contains("darwin")
+         || target.contains("freebsd")

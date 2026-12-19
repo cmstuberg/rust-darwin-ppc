@@ -1,0 +1,56 @@
+From edbb09fe9f1d7c344d054ae6cc0b319be6121c81 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 10:19:57 -0700
+Subject: [PATCH 11/13] powerpc-apple-darwin: link legacy-support, 10.5 SDK
+ path
+
+late_link_args add /opt/local/lib/libMacportsLegacySupport.a (by path, so -L/opt/local/lib does not shadow system libraries); the SDK is /Developer/SDKs/MacOSX10.5.sdk (10.5 xcrun has no --show-sdk-path).
+---
+ compiler/rustc_codegen_ssa/src/back/apple.rs              | 7 +++++++
+ .../rustc_target/src/spec/targets/powerpc_apple_darwin.rs | 8 +++++++-
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/compiler/rustc_codegen_ssa/src/back/apple.rs b/compiler/rustc_codegen_ssa/src/back/apple.rs
+index cbd619eb6..a5d65a50b 100644
+--- a/compiler/rustc_codegen_ssa/src/back/apple.rs
++++ b/compiler/rustc_codegen_ssa/src/back/apple.rs
+@@ -167,6 +167,13 @@ pub(super) fn add_version_to_llvm_target(
+ pub(super) fn get_sdk_root(sess: &Session) -> Option<PathBuf> {
+     let sdk_name = sdk_name(&sess.target);
+ 
++    // Mac OS X 10.5's xcrun has no `--show-sdk-path`; Xcode 3 installs the SDKs
++    // under /Developer/SDKs. Without one, link against the running system.
++    if sess.target.arch == Arch::PowerPC {
++        let sdk = PathBuf::from("/Developer/SDKs/MacOSX10.5.sdk");
++        return if sdk.is_dir() { Some(sdk) } else { None };
++    }
++
+     // Attempt to invoke `xcrun` to find the SDK.
+     //
+     // Note that when cross-compiling from e.g. Linux, the `xcrun` binary may sometimes be provided
+diff --git a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+index 629b5f178..3aba34133 100644
+--- a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
++++ b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+@@ -1,7 +1,7 @@
+ use rustc_abi::Endian;
+ 
+ use crate::spec::base::apple::{Arch, TargetEnv, base};
+-use crate::spec::{Os, Target, TargetMetadata, TargetOptions};
++use crate::spec::{Cc, LinkerFlavor, Lld, Os, Target, TargetMetadata, TargetOptions};
+ 
+ pub(crate) fn target() -> Target {
+     let (opts, llvm_target, arch) = base(Os::MacOs, Arch::PowerPC, TargetEnv::Normal);
+@@ -20,6 +20,12 @@ pub(crate) fn target() -> Target {
+             endian: Endian::Big,
+             max_atomic_width: Some(32),
+             mcount: "\u{1}mcount".into(),
++            // libc functions std uses that Mac OS X 10.5 lacks (openat, strnlen,
++            // posix_memalign, ...) come from MacPorts' legacy-support.
++            late_link_args: TargetOptions::link_args(
++                LinkerFlavor::Darwin(Cc::Yes, Lld::No),
++                &["/opt/local/lib/libMacportsLegacySupport.a"],
++            ),
+             ..opts
+         },
+     }

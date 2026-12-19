@@ -1,0 +1,56 @@
+From 9f68fdf29ce26f4139ba7851853095e66ede183f Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 10:19:57 -0700
+Subject: [PATCH 12/13] std: Mac OS X 10.5 realpath and file copy
+
+realpath(path, NULL) allocates only from 10.6: resolve into a PATH_MAX buffer. fs::copy uses the generic unix path (no fclonefileat, no copyfile state queries on 10.5).
+---
+ library/std/src/sys/fs/unix.rs | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/library/std/src/sys/fs/unix.rs b/library/std/src/sys/fs/unix.rs
+index ca9d3fd59..71a0d9ae8 100644
+--- a/library/std/src/sys/fs/unix.rs
++++ b/library/std/src/sys/fs/unix.rs
+@@ -2185,6 +2185,21 @@ pub fn lstat(p: &CStr) -> io::Result<FileAttr> {
+     Ok(FileAttr::from_stat64(stat))
+ }
+ 
++// Mac OS X 10.5 (PowerPC): realpath(path, NULL) only allocates the result from
++// 10.6 on; there, resolve into a PATH_MAX buffer.
++#[cfg(all(target_vendor = "apple", target_arch = "powerpc"))]
++pub fn canonicalize(path: &CStr) -> io::Result<PathBuf> {
++    let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
++    let r = unsafe { libc::realpath(path.as_ptr(), buf.as_mut_ptr().cast()) };
++    if r.is_null() {
++        return Err(io::Error::last_os_error());
++    }
++    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
++    buf.truncate(len);
++    Ok(PathBuf::from(OsString::from_vec(buf)))
++}
++
++#[cfg(not(all(target_vendor = "apple", target_arch = "powerpc")))]
+ pub fn canonicalize(path: &CStr) -> io::Result<PathBuf> {
+     let r = unsafe { libc::realpath(path.as_ptr(), ptr::null_mut()) };
+     if r.is_null() {
+@@ -2377,7 +2392,9 @@ mod cfm {
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ pub(in crate::sys) use cfm::CachedFileMetadata;
+ 
+-#[cfg(not(target_vendor = "apple"))]
++// Mac OS X 10.5 (PowerPC) has neither fclonefileat (10.12) nor the copyfile
++// state queries used below: it copies like other unix systems.
++#[cfg(not(all(target_vendor = "apple", not(target_arch = "powerpc"))))]
+ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     let (reader, reader_metadata) = open_from(from)?;
+     let (writer, writer_metadata) = open_to_and_set_permissions(to, &reader_metadata)?;
+@@ -2388,7 +2405,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     )
+ }
+ 
+-#[cfg(target_vendor = "apple")]
++#[cfg(all(target_vendor = "apple", not(target_arch = "powerpc")))]
+ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     const COPYFILE_ALL: libc::copyfile_flags_t = libc::COPYFILE_METADATA | libc::COPYFILE_DATA;
+ 

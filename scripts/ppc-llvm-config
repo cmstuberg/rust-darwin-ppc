@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""llvm-config for the PowerPC Mac's LLVM, answered from the build Mac.
+
+Runs the PowerPC Mac's llvm-config over ssh and maps its include and library
+directories to local copies (for building a PowerPC-hosted rustc here; the
+compile needs the headers, the remote link resolves the libraries there).
+
+Environment:
+  PPC_LINK_HOST        ssh host of the PowerPC Mac (required)
+  PPC_LLVM_PREFIX      LLVM prefix there (default /opt/local/libexec/llvm-22)
+  PPC_LLVM_LOCAL_COPY  local copy of <prefix>/include and lib/libLLVM*.dylib
+                       (default ~/ppc-llvm-22)
+"""
+import os, shlex, subprocess, sys
+HOST = os.environ.get("PPC_LINK_HOST") or sys.exit("ppc-llvm-config: set PPC_LINK_HOST")
+REMOTE = os.environ.get("PPC_LLVM_PREFIX", "/opt/local/libexec/llvm-22")
+LOCAL = os.environ.get("PPC_LLVM_LOCAL_COPY", os.path.expanduser("~/ppc-llvm-22"))
+cmd = REMOTE + "/bin/llvm-config " + " ".join(shlex.quote(a) for a in sys.argv[1:])
+r = subprocess.run(["ssh", HOST, cmd], capture_output=True, text=True)
+out = r.stdout.replace(REMOTE + "/include", LOCAL + "/include").replace(REMOTE + "/lib", LOCAL + "/lib")
+sys.stdout.write(out); sys.stderr.write(r.stderr); sys.exit(r.returncode)

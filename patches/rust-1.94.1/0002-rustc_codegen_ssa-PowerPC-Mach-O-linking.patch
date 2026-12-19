@@ -1,0 +1,68 @@
+From a8fea0d4a12c631c9432d514b870563789846734 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:06:29 -0700
+Subject: [PATCH 02/13] rustc_codegen_ssa: PowerPC Mach-O linking
+
+ld64 arch name ppc; PPC_RELOC_VANILLA for the exported-symbols helper object (object has no generic PowerPC Mach-O encoding); no LC_BUILD_VERSION in PowerPC objects (ld64-97 predates it).
+---
+ compiler/rustc_codegen_ssa/src/back/apple.rs    | 7 +++++++
+ compiler/rustc_codegen_ssa/src/back/link.rs     | 1 +
+ compiler/rustc_codegen_ssa/src/back/metadata.rs | 8 ++++++--
+ 3 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/compiler/rustc_codegen_ssa/src/back/apple.rs b/compiler/rustc_codegen_ssa/src/back/apple.rs
+index 23808ade6..cbd619eb6 100644
+--- a/compiler/rustc_codegen_ssa/src/back/apple.rs
++++ b/compiler/rustc_codegen_ssa/src/back/apple.rs
+@@ -111,6 +111,13 @@ pub(super) fn add_data_and_relocation(
+             r_pcrel: false,
+             r_length: 3,
+         }
++    } else if target.arch == Arch::PowerPC {
++        // `object` has no generic relocation encoding for 32-bit PowerPC Mach-O.
++        object::write::RelocationFlags::MachO {
++            r_type: object::macho::PPC_RELOC_VANILLA,
++            r_pcrel: false,
++            r_length: 2,
++        }
+     } else if target.arch == Arch::Arm {
+         // FIXME(madsmtm): Remove once `object` supports 32-bit ARM relocations:
+         // https://github.com/gimli-rs/object/pull/757
+diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
+index e4e954d22..185958642 100644
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -3076,6 +3076,7 @@ fn add_apple_link_args(cmd: &mut dyn Linker, sess: &Session, flavor: LinkerFlavo
+         "i386" | "i686" => "i386",
+         "x86_64" => "x86_64",
+         "x86_64h" => "x86_64h",
++        "ppc" => "ppc",
+         _ => bug!("unsupported architecture in Apple target: {}", sess.target.llvm_target),
+     };
+ 
+diff --git a/compiler/rustc_codegen_ssa/src/back/metadata.rs b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+index 8a2a6823f..b5f6767d3 100644
+--- a/compiler/rustc_codegen_ssa/src/back/metadata.rs
++++ b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+@@ -20,7 +20,7 @@ use rustc_metadata::fs::METADATA_FILENAME;
+ use rustc_middle::bug;
+ use rustc_session::Session;
+ use rustc_span::sym;
+-use rustc_target::spec::{Abi, Os, RelocModel, Target, ef_avr_arch};
++use rustc_target::spec::{Abi, Arch, Os, RelocModel, Target, ef_avr_arch};
+ use tracing::debug;
+ 
+ use super::apple;
+@@ -219,7 +219,11 @@ pub(crate) fn create_object_file(sess: &Session) -> Option<write::Object<'static
+             file.set_macho_cpu_subtype(object::macho::CPU_SUBTYPE_ARM64E);
+         }
+ 
+-        file.set_macho_build_version(macho_object_build_version_for_target(sess))
++        // LC_BUILD_VERSION is from macOS 10.13; the PowerPC linker (ld64-97,
++        // Mac OS X 10.5) predates it.
++        if sess.target.arch != Arch::PowerPC {
++            file.set_macho_build_version(macho_object_build_version_for_target(sess))
++        }
+     }
+     if binary_format == BinaryFormat::Coff {
+         // Disable the default mangler to avoid mangling the special "@feat.00" symbol name.

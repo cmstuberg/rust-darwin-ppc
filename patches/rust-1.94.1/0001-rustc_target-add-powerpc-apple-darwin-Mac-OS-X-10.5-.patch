@@ -1,0 +1,130 @@
+From 333fa9fa1f92ebc372b56832dbc93854d43b3142 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:06:28 -0700
+Subject: [PATCH 01/13] rustc_target: add powerpc-apple-darwin (Mac OS X 10.5
+ PowerPC)
+
+Apple base gains Arch::PowerPC (ppc): plain ppc cpu, no stack probes, frame pointers, no TLV (10.7+), minimum deployment target 10.5, 32-bit atomics.
+---
+ .../rustc_target/src/spec/base/apple/mod.rs   | 15 +++++++++--
+ compiler/rustc_target/src/spec/mod.rs         |  1 +
+ .../src/spec/targets/powerpc_apple_darwin.rs  | 26 +++++++++++++++++++
+ 3 files changed, 40 insertions(+), 2 deletions(-)
+ create mode 100644 compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+
+diff --git a/compiler/rustc_target/src/spec/base/apple/mod.rs b/compiler/rustc_target/src/spec/base/apple/mod.rs
+index 542c5e278..c13564998 100644
+--- a/compiler/rustc_target/src/spec/base/apple/mod.rs
++++ b/compiler/rustc_target/src/spec/base/apple/mod.rs
+@@ -23,6 +23,7 @@ pub(crate) enum Arch {
+     I686,
+     X86_64,
+     X86_64h,
++    PowerPC,
+ }
+ 
+ impl Arch {
+@@ -37,6 +38,7 @@ impl Arch {
+             Self::I686 => "i686",
+             Self::X86_64 => "x86_64",
+             Self::X86_64h => "x86_64h",
++            Self::PowerPC => "ppc",
+         }
+     }
+ 
+@@ -46,6 +48,7 @@ impl Arch {
+             Self::Arm64 | Self::Arm64e | Self::Arm64_32 => crate::spec::Arch::AArch64,
+             Self::I386 | Self::I686 => crate::spec::Arch::X86,
+             Self::X86_64 | Self::X86_64h => crate::spec::Arch::X86_64,
++            Self::PowerPC => crate::spec::Arch::PowerPC,
+         }
+     }
+ 
+@@ -69,12 +72,15 @@ impl Arch {
+             // comments (and disabled features) in `x86_64h_apple_darwin` for
+             // details. It is a higher baseline then `penryn` however.
+             Self::X86_64h => "core-avx2",
++            // Mac OS X 10.5 runs on G4 and G5; stay at the plain 32-bit
++            // PowerPC baseline (no AltiVec) so code runs on every one of them.
++            Self::PowerPC => "ppc",
+         }
+     }
+ 
+     fn stack_probes(self) -> StackProbeType {
+         match self {
+-            Self::Armv7k | Self::Armv7s => StackProbeType::None,
++            Self::Armv7k | Self::Armv7s | Self::PowerPC => StackProbeType::None,
+             Self::Arm64
+             | Self::Arm64e
+             | Self::Arm64_32
+@@ -151,13 +157,16 @@ pub(crate) fn base(
+             // clang supports omitting frame pointers for the rest, but... don't?
+             Arch::Arm64 | Arch::Arm64e | Arch::Arm64_32 => FramePointer::NonLeaf,
+             Arch::I386 | Arch::I686 | Arch::X86_64 | Arch::X86_64h => FramePointer::Always,
++            Arch::PowerPC => FramePointer::Always,
+         },
+         has_rpath: true,
+         dll_suffix: ".dylib".into(),
+         archive_format: "darwin".into(),
+         // Thread locals became available with iOS 8 and macOS 10.7,
+         // and both are far below our minimum.
+-        has_thread_local: true,
++        // Mac OS X 10.5 (PowerPC) has no thread-local variables (TLV, 10.7+):
++        // std falls back to pthread keys there.
++        has_thread_local: arch != Arch::PowerPC,
+         abi_return_struct_as_int: true,
+         emit_debug_gdb_scripts: false,
+         eh_frame_header: false,
+@@ -325,6 +334,8 @@ impl OSVersion {
+     pub fn minimum_deployment_target(target: &Target) -> Self {
+         let (major, minor, patch) = match (&target.os, &target.arch, &target.env) {
+             (Os::MacOs, crate::spec::Arch::AArch64, _) => (11, 0, 0),
++            // PowerPC Macs: Mac OS X 10.5 Leopard (G4 and G5).
++            (Os::MacOs, crate::spec::Arch::PowerPC, _) => (10, 5, 0),
+             (Os::IOs, crate::spec::Arch::AArch64, Env::MacAbi) => (14, 0, 0),
+             (Os::IOs, crate::spec::Arch::AArch64, Env::Sim) => (14, 0, 0),
+             (Os::IOs, _, _) if target.llvm_target.starts_with("arm64e") => (14, 0, 0),
+diff --git a/compiler/rustc_target/src/spec/mod.rs b/compiler/rustc_target/src/spec/mod.rs
+index 57effe3a8..6c45785f0 100644
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -1552,6 +1552,7 @@ supported_targets! {
+     ("x86_64-apple-darwin", x86_64_apple_darwin),
+     ("x86_64h-apple-darwin", x86_64h_apple_darwin),
+     ("i686-apple-darwin", i686_apple_darwin),
++    ("powerpc-apple-darwin", powerpc_apple_darwin),
+ 
+     ("aarch64-unknown-fuchsia", aarch64_unknown_fuchsia),
+     ("riscv64gc-unknown-fuchsia", riscv64gc_unknown_fuchsia),
+diff --git a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+new file mode 100644
+index 000000000..629b5f178
+--- /dev/null
++++ b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+@@ -0,0 +1,26 @@
++use rustc_abi::Endian;
++
++use crate::spec::base::apple::{Arch, TargetEnv, base};
++use crate::spec::{Os, Target, TargetMetadata, TargetOptions};
++
++pub(crate) fn target() -> Target {
++    let (opts, llvm_target, arch) = base(Os::MacOs, Arch::PowerPC, TargetEnv::Normal);
++    Target {
++        llvm_target,
++        metadata: TargetMetadata {
++            description: Some("PowerPC Mac OS X (10.5+, Leopard+)".into()),
++            tier: Some(3),
++            host_tools: Some(true),
++            std: Some(true),
++        },
++        pointer_width: 32,
++        data_layout: "E-m:o-p:32:32-Fn32-i64:32:64-n32-f64:32:64".into(),
++        arch,
++        options: TargetOptions {
++            endian: Endian::Big,
++            max_atomic_width: Some(32),
++            mcount: "\u{1}mcount".into(),
++            ..opts
++        },
++    }
++}

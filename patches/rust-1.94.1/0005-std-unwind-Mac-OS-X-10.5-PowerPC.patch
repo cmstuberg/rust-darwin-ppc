@@ -1,0 +1,78 @@
+From f6aa4b333f5604e24b0e1378b24467535fd80f56 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:06:33 -0700
+Subject: [PATCH 05/13] std, unwind: Mac OS X 10.5 PowerPC
+
+Thread id from the Mach thread port (no pthread_threadid_np); pthread parker (no libdispatch); /dev/urandom (no CCRandomGenerateBytes); unwinder from libgcc_s (not yet in libSystem on 10.5).
+---
+ library/std/src/sys/random/mod.rs              | 6 ++++++
+ library/std/src/sys/sync/thread_parking/mod.rs | 3 ++-
+ library/std/src/sys/thread/unix.rs             | 7 +++++++
+ library/unwind/src/lib.rs                      | 5 +++++
+ 4 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
+index 91f72d073..d4f2661cc 100644
+--- a/library/std/src/sys/random/mod.rs
++++ b/library/std/src/sys/random/mod.rs
+@@ -8,6 +8,12 @@ cfg_select! {
+         mod windows;
+         pub use windows::fill_bytes;
+     }
++    // Mac OS X 10.5 (PowerPC) has no CCRandomGenerateBytes (10.10): read
++    // /dev/urandom there.
++    all(target_vendor = "apple", target_arch = "powerpc") => {
++        mod unix_legacy;
++        pub use unix_legacy::fill_bytes;
++    }
+     target_vendor = "apple" => {
+         mod apple;
+         pub use apple::fill_bytes;
+diff --git a/library/std/src/sys/sync/thread_parking/mod.rs b/library/std/src/sys/sync/thread_parking/mod.rs
+index 74b5b72b1..040ea446a 100644
+--- a/library/std/src/sys/sync/thread_parking/mod.rs
++++ b/library/std/src/sys/sync/thread_parking/mod.rs
+@@ -26,7 +26,8 @@ cfg_select! {
+         mod windows7;
+         pub use windows7::Parker;
+     }
+-    all(target_vendor = "apple", not(miri)) => {
++    // Mac OS X 10.5 (PowerPC) has no libdispatch: use the pthread parker there.
++    all(target_vendor = "apple", not(miri), not(target_arch = "powerpc")) => {
+         // Doesn't work in Miri, see <https://github.com/rust-lang/miri/issues/2589>.
+         mod darwin;
+         pub use darwin::Parker;
+diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
+index 430e699e0..b0e5a78ac 100644
+--- a/library/std/src/sys/thread/unix.rs
++++ b/library/std/src/sys/thread/unix.rs
+@@ -378,6 +378,13 @@ pub fn current_os_id() -> Option<u64> {
+             let id: libc::pthread_t = unsafe { libc::pthread_self() };
+             Some(id as u64)
+         }
++        all(target_vendor = "apple", target_arch = "powerpc") => {
++            // Mac OS X 10.5 has no pthread_threadid_np (10.6+): use the Mach
++            // thread port, unique per thread for its lifetime.
++            // SAFETY: FFI call with no preconditions.
++            let port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
++            Some(port as u64)
++        }
+         target_vendor = "apple" => {
+             // Apple allows querying arbitrary thread IDs, `thread=NULL` queries the current thread.
+             let mut id = 0u64;
+diff --git a/library/unwind/src/lib.rs b/library/unwind/src/lib.rs
+index cff2aa7b0..4a42bbe9b 100644
+--- a/library/unwind/src/lib.rs
++++ b/library/unwind/src/lib.rs
+@@ -57,6 +57,11 @@ cfg_select! {
+     }
+ }
+ 
++// Mac OS X 10.5 has the unwinder in libgcc_s, not yet in libSystem (10.6).
++#[cfg(all(target_vendor = "apple", target_arch = "powerpc"))]
++#[link(name = "gcc_s.1")]
++unsafe extern "C" {}
++
+ #[cfg(target_env = "musl")]
+ cfg_select! {
+     all(feature = "llvm-libunwind", feature = "system-llvm-libunwind") => {
