@@ -1,0 +1,112 @@
+From 7ca3d2fdac63aef9671cf9c09c517e3e3796b995 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 13:11:47 -0700
+Subject: [PATCH 2/6] rustc_codegen_ssa: PowerPC Mach-O and Mac OS X 10.5
+
+ld64 arch name ppc; PPC_RELOC_VANILLA for the exported-symbols helper; no LC_BUILD_VERSION (ld64-97 predates it); crate metadata in __DATA,__rustc (ld64-97 drops sections whose names start with a dot; the reader accepts both); SDK /Developer/SDKs/MacOSX10.5.sdk (10.5 xcrun has no --show-sdk-path).
+---
+ compiler/rustc_codegen_ssa/src/back/apple.rs  | 14 +++++++++++++
+ compiler/rustc_codegen_ssa/src/back/link.rs   |  1 +
+ .../rustc_codegen_ssa/src/back/metadata.rs    | 21 ++++++++++++++++---
+ 3 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/rustc_codegen_ssa/src/back/apple.rs b/compiler/rustc_codegen_ssa/src/back/apple.rs
+index 104a3de012..384ad34240 100644
+--- a/compiler/rustc_codegen_ssa/src/back/apple.rs
++++ b/compiler/rustc_codegen_ssa/src/back/apple.rs
+@@ -111,6 +111,13 @@ pub(super) fn add_data_and_relocation(
+             r_pcrel: false,
+             r_length: 3,
+         }
++    } else if target.arch == Arch::PowerPC {
++        // `object` has no generic relocation encoding for 32-bit PowerPC Mach-O.
++        object::write::RelocationFlags::MachO {
++            r_type: object::macho::PPC_RELOC_VANILLA,
++            r_pcrel: false,
++            r_length: 2,
++        }
+     } else if target.arch == Arch::Arm {
+         // FIXME(madsmtm): Remove once `object` supports 32-bit ARM relocations:
+         // https://github.com/gimli-rs/object/pull/757
+@@ -160,6 +167,13 @@ pub(super) fn add_version_to_llvm_target(
+ pub(super) fn get_sdk_root(sess: &Session) -> Option<PathBuf> {
+     let sdk_name = sdk_name(&sess.target);
+ 
++    // Mac OS X 10.5's xcrun has no `--show-sdk-path`; Xcode 3 installs the SDKs
++    // under /Developer/SDKs. Without one, link against the running system.
++    if sess.target.arch == Arch::PowerPC {
++        let sdk = PathBuf::from("/Developer/SDKs/MacOSX10.5.sdk");
++        return if sdk.is_dir() { Some(sdk) } else { None };
++    }
++
+     // Attempt to invoke `xcrun` to find the SDK.
+     //
+     // Note that when cross-compiling from e.g. Linux, the `xcrun` binary may sometimes be provided
+diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
+index a9c9df94af..17d18b2ba1 100644
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -3871,6 +3871,7 @@ fn add_apple_link_args(cmd: &mut dyn Linker, sess: &Session, flavor: LinkerFlavo
+         "i386" | "i686" => "i386",
+         "x86_64" => "x86_64",
+         "x86_64h" => "x86_64h",
++        "ppc" => "ppc",
+         _ => bug!("unsupported architecture in Apple target: {}", sess.target.llvm_target),
+     };
+ 
+diff --git a/compiler/rustc_codegen_ssa/src/back/metadata.rs b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+index 45dcde58dd..0989ed0b25 100644
+--- a/compiler/rustc_codegen_ssa/src/back/metadata.rs
++++ b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+@@ -19,7 +19,7 @@ use rustc_metadata::creader::MetadataLoader;
+ use rustc_metadata::fs::METADATA_FILENAME;
+ use rustc_session::Session;
+ use rustc_span::{bug, sym};
+-use rustc_target::spec::{CfgAbi, LlvmAbi, Os, RelocModel, Target, ef_avr_arch};
++use rustc_target::spec::{Arch, CfgAbi, LlvmAbi, Os, RelocModel, Target, ef_avr_arch};
+ use tracing::debug;
+ 
+ use super::apple;
+@@ -119,7 +119,10 @@ pub(super) fn search_for_section<'a>(
+         // not forward the error along here.
+         return Ok(bytes);
+     };
++    // ld64 on Mac OS X 10.5 drops sections whose names start with a dot, so
++    // PowerPC Mach-O dylibs carry the metadata in `__rustc` instead.
+     file.section_by_name(section)
++        .or_else(|| if section == ".rustc" { file.section_by_name("__rustc") } else { None })
+         .ok_or_else(|| format!("no `{}` section in '{}'", section, path.display()))?
+         .data()
+         .map_err(|e| format!("failed to read {} section in '{}': {}", section, path.display(), e))
+@@ -218,7 +221,11 @@ pub(crate) fn create_object_file(sess: &Session) -> Option<write::Object<'static
+             );
+         }
+ 
+-        file.set_macho_build_version(macho_object_build_version_for_target(sess))
++        // LC_BUILD_VERSION is from macOS 10.13; the PowerPC linker (ld64-97,
++        // Mac OS X 10.5) predates it.
++        if sess.target.arch != Arch::PowerPC {
++            file.set_macho_build_version(macho_object_build_version_for_target(sess))
++        }
+     }
+     if binary_format == BinaryFormat::Coff {
+         // Disable the default mangler to avoid mangling the special "@feat.00" symbol name.
+@@ -582,9 +589,17 @@ pub fn create_compressed_metadata_file(
+     if file.format() == BinaryFormat::Xcoff {
+         return create_compressed_metadata_file_for_xcoff(file, &packed_metadata, symbol_name);
+     }
++    // ld64 on Mac OS X 10.5 (PowerPC) silently drops sections whose names start
++    // with a dot; the reader also accepts `__rustc`.
++    let section_name: &[u8] =
++        if file.format() == BinaryFormat::MachO && sess.target.arch == Arch::PowerPC {
++            b"__rustc"
++        } else {
++            b".rustc"
++        };
+     let section = file.add_section(
+         file.segment_name(StandardSegment::Data).to_vec(),
+-        b".rustc".to_vec(),
++        section_name.to_vec(),
+         SectionKind::ReadOnlyData,
+     );
+     match file.format() {

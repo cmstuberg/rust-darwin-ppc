@@ -1,0 +1,96 @@
+From bc8cea8498bcd56d2ff4898337ea77e8eb3581ee Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 15:04:21 -0700
+Subject: [PATCH] apple: add mcontext_t for 32-bit PowerPC
+
+Mac OS X 10.5 on PowerPC (powerpc-apple-darwin) has no machine context definition here, so the crate fails to build for that target (`cannot find type mcontext_t` in ucontext). Add the 32-bit PowerPC exception, thread, float and vector states and `__darwin_mcontext` from the Mac OS X 10.5 SDK (ppc/_structs.h, mach/ppc/_structs.h). The floating-point registers are kept as their bit patterns so the structs stay Eq/Hash.
+---
+ src/new/apple/xnu/machine/_mcontext.rs |  2 ++
+ src/new/apple/xnu/mod.rs               |  6 ++++
+ src/new/apple/xnu/ppc/_mcontext.rs     | 47 ++++++++++++++++++++++++++
+ 3 files changed, 55 insertions(+)
+ create mode 100644 src/new/apple/xnu/ppc/_mcontext.rs
+
+diff --git a/src/new/apple/xnu/machine/_mcontext.rs b/src/new/apple/xnu/machine/_mcontext.rs
+index 004b947..7f88024 100644
+--- a/src/new/apple/xnu/machine/_mcontext.rs
++++ b/src/new/apple/xnu/machine/_mcontext.rs
+@@ -5,6 +5,8 @@ cfg_if! {
+         pub use crate::i386::_mcontext::*;
+     } else if #[cfg(any(target_arch = "arm", target_arch = "aarch64"))] {
+         pub use crate::arm::_mcontext::*;
++    } else if #[cfg(target_arch = "powerpc")] {
++        pub use crate::ppc::_mcontext::*;
+     } else {
+         // Unsupported arch
+     }
+diff --git a/src/new/apple/xnu/mod.rs b/src/new/apple/xnu/mod.rs
+index 84fd8cb..08a8316 100644
+--- a/src/new/apple/xnu/mod.rs
++++ b/src/new/apple/xnu/mod.rs
+@@ -18,6 +18,12 @@ pub(crate) mod i386 {
+     pub(crate) mod _mcontext;
+ }
+ 
++/// Directory: `ppc/` (Mac OS X 10.5 and earlier)
++#[cfg(target_arch = "powerpc")]
++pub(crate) mod ppc {
++    pub(crate) mod _mcontext;
++}
++
+ pub(crate) mod mach;
+ 
+ /// Directory: `machine/`
+diff --git a/src/new/apple/xnu/ppc/_mcontext.rs b/src/new/apple/xnu/ppc/_mcontext.rs
+new file mode 100644
+index 0000000..58f0a5e
+--- /dev/null
++++ b/src/new/apple/xnu/ppc/_mcontext.rs
+@@ -0,0 +1,47 @@
++//! Header: `ppc/_structs.h` and `mach/ppc/_structs.h` (Mac OS X 10.5 SDK, 32-bit)
++
++s! {
++    pub struct __darwin_ppc_exception_state {
++        pub __dar: crate::c_ulong,
++        pub __dsisr: crate::c_ulong,
++        pub __exception: crate::c_ulong,
++        pub __pad0: crate::c_ulong,
++        pub __pad1: [crate::c_ulong; 4],
++    }
++
++    pub struct __darwin_ppc_thread_state {
++        pub __srr0: crate::c_uint,
++        pub __srr1: crate::c_uint,
++        pub __r: [crate::c_uint; 32],
++        pub __cr: crate::c_uint,
++        pub __xer: crate::c_uint,
++        pub __lr: crate::c_uint,
++        pub __ctr: crate::c_uint,
++        pub __mq: crate::c_uint,
++        pub __vrsave: crate::c_uint,
++    }
++
++    pub struct __darwin_ppc_float_state {
++        /// The 32 FPRs as raw IEEE 754 bit patterns (keeps the struct `Eq`/`Hash`).
++        pub __fpregs: [u64; 32],
++        pub __fpscr_pad: crate::c_uint,
++        pub __fpscr: crate::c_uint,
++    }
++
++    pub struct __darwin_ppc_vector_state {
++        pub __save_vr: [[crate::c_ulong; 4]; 32],
++        pub __save_vscr: [crate::c_ulong; 4],
++        pub __save_pad5: [crate::c_uint; 4],
++        pub __save_vrvalid: crate::c_uint,
++        pub __save_pad6: [crate::c_uint; 7],
++    }
++
++    pub struct __darwin_mcontext {
++        pub __es: __darwin_ppc_exception_state,
++        pub __ss: __darwin_ppc_thread_state,
++        pub __fs: __darwin_ppc_float_state,
++        pub __vs: __darwin_ppc_vector_state,
++    }
++}
++
++pub type mcontext_t = *mut __darwin_mcontext;

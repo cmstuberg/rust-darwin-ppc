@@ -1,0 +1,125 @@
+From fb045b32fe827b94090a37222635447d771900a5 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 13:11:48 -0700
+Subject: [PATCH 3/6] std, unwind: Mac OS X 10.5 PowerPC
+
+Mach thread port as thread id, pthread parker (no libdispatch), /dev/urandom (no CCRandomGenerateBytes), unwinder from libgcc_s, realpath into a PATH_MAX buffer (NULL allocates only from 10.6), generic fs::copy (no fclonefileat or copyfile state).
+---
+ library/std/src/sys/fs/unix.rs                | 21 +++++++++++++++++--
+ library/std/src/sys/random/mod.rs             |  6 ++++++
+ .../std/src/sys/sync/thread_parking/mod.rs    |  3 ++-
+ library/std/src/sys/thread/unix.rs            |  7 +++++++
+ library/unwind/src/lib.rs                     |  5 +++++
+ 5 files changed, 39 insertions(+), 3 deletions(-)
+
+diff --git a/library/std/src/sys/fs/unix.rs b/library/std/src/sys/fs/unix.rs
+index 46d5d33d23..6594494766 100644
+--- a/library/std/src/sys/fs/unix.rs
++++ b/library/std/src/sys/fs/unix.rs
+@@ -2082,6 +2082,21 @@ pub fn lstat(p: &CStr) -> io::Result<FileAttr> {
+     Ok(FileAttr::from_stat64(stat))
+ }
+ 
++// Mac OS X 10.5 (PowerPC): realpath(path, NULL) only allocates the result from
++// 10.6 on; there, resolve into a PATH_MAX buffer.
++#[cfg(all(target_vendor = "apple", target_arch = "powerpc"))]
++pub fn canonicalize(path: &CStr) -> io::Result<PathBuf> {
++    let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
++    let r = unsafe { libc::realpath(path.as_ptr(), buf.as_mut_ptr().cast()) };
++    if r.is_null() {
++        return Err(io::Error::last_os_error());
++    }
++    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
++    buf.truncate(len);
++    Ok(PathBuf::from(OsString::from_vec(buf)))
++}
++
++#[cfg(not(all(target_vendor = "apple", target_arch = "powerpc")))]
+ pub fn canonicalize(path: &CStr) -> io::Result<PathBuf> {
+     let r = unsafe { libc::realpath(path.as_ptr(), ptr::null_mut()) };
+     if r.is_null() {
+@@ -2298,7 +2313,9 @@ mod cfm {
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ pub(in crate::sys) use cfm::CachedFileMetadata;
+ 
+-#[cfg(not(target_vendor = "apple"))]
++// Mac OS X 10.5 (PowerPC) has neither fclonefileat (10.12) nor the copyfile
++// state queries used below: it copies like other unix systems.
++#[cfg(not(all(target_vendor = "apple", not(target_arch = "powerpc"))))]
+ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     let (reader, reader_metadata) = open_from(from)?;
+     let (writer, writer_metadata) = open_to_and_set_permissions(to, &reader_metadata)?;
+@@ -2309,7 +2326,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     )
+ }
+ 
+-#[cfg(target_vendor = "apple")]
++#[cfg(all(target_vendor = "apple", not(target_arch = "powerpc")))]
+ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+     const COPYFILE_ALL: libc::copyfile_flags_t = libc::COPYFILE_METADATA | libc::COPYFILE_DATA;
+ 
+diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
+index bc3dd50173..b417d2486b 100644
+--- a/library/std/src/sys/random/mod.rs
++++ b/library/std/src/sys/random/mod.rs
+@@ -8,6 +8,12 @@ cfg_select! {
+         mod windows;
+         pub use windows::fill_bytes;
+     }
++    // Mac OS X 10.5 (PowerPC) has no CCRandomGenerateBytes (10.10): read
++    // /dev/urandom there.
++    all(target_vendor = "apple", target_arch = "powerpc") => {
++        mod unix_legacy;
++        pub use unix_legacy::fill_bytes;
++    }
+     target_vendor = "apple" => {
+         mod apple;
+         pub use apple::fill_bytes;
+diff --git a/library/std/src/sys/sync/thread_parking/mod.rs b/library/std/src/sys/sync/thread_parking/mod.rs
+index f1385ef7bd..7fcb0d00fd 100644
+--- a/library/std/src/sys/sync/thread_parking/mod.rs
++++ b/library/std/src/sys/sync/thread_parking/mod.rs
+@@ -27,7 +27,8 @@ cfg_select! {
+         mod windows7;
+         pub use windows7::Parker;
+     }
+-    all(target_vendor = "apple", not(miri)) => {
++    // Mac OS X 10.5 (PowerPC) has no libdispatch: use the pthread parker there.
++    all(target_vendor = "apple", not(miri), not(target_arch = "powerpc")) => {
+         // Doesn't work in Miri, see <https://github.com/rust-lang/miri/issues/2589>.
+         mod darwin;
+         pub use darwin::Parker;
+diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
+index b7908dea2b..3e4cf46c97 100644
+--- a/library/std/src/sys/thread/unix.rs
++++ b/library/std/src/sys/thread/unix.rs
+@@ -393,6 +393,13 @@ pub fn current_os_id() -> Option<u64> {
+             let id: libc::pthread_t = unsafe { libc::pthread_self() };
+             Some(id as u64)
+         }
++        all(target_vendor = "apple", target_arch = "powerpc") => {
++            // Mac OS X 10.5 has no pthread_threadid_np (10.6+): use the Mach
++            // thread port, unique per thread for its lifetime.
++            // SAFETY: FFI call with no preconditions.
++            let port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
++            Some(port as u64)
++        }
+         target_vendor = "apple" => {
+             // Apple allows querying arbitrary thread IDs, `thread=NULL` queries the current thread.
+             let mut id = 0u64;
+diff --git a/library/unwind/src/lib.rs b/library/unwind/src/lib.rs
+index fb0acdab83..c6e951bef5 100644
+--- a/library/unwind/src/lib.rs
++++ b/library/unwind/src/lib.rs
+@@ -59,6 +59,11 @@ cfg_select! {
+ #[link(name = "unwind")]
+ unsafe extern "C" {}
+ 
++// Mac OS X 10.5 has the unwinder in libgcc_s, not yet in libSystem (10.6).
++#[cfg(all(target_vendor = "apple", target_arch = "powerpc"))]
++#[link(name = "gcc_s.1")]
++unsafe extern "C" {}
++
+ #[cfg(all(target_env = "musl", not(target_abi = "pauthtest")))]
+ cfg_select! {
+     all(feature = "llvm-libunwind", feature = "system-llvm-libunwind") => {

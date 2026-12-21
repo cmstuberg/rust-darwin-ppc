@@ -1,0 +1,28 @@
+From 697747f89a19d135506a0396be8c280631e7134e Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 13:11:51 -0700
+Subject: [PATCH 5/6] cargo: no CFURLSetResourcePropertyForKey on Mac OS X 10.5
+ (PowerPC)
+
+---
+ src/tools/cargo/crates/cargo-util/src/paths.rs | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/tools/cargo/crates/cargo-util/src/paths.rs b/src/tools/cargo/crates/cargo-util/src/paths.rs
+index a827420980..4f09544062 100644
+--- a/src/tools/cargo/crates/cargo-util/src/paths.rs
++++ b/src/tools/cargo/crates/cargo-util/src/paths.rs
+@@ -845,10 +845,11 @@ fn exclude_from_content_indexing(path: &Path) {
+     }
+ }
+ 
+-#[cfg(not(target_os = "macos"))]
++// Mac OS X 10.5 (PowerPC) has no CFURLSetResourcePropertyForKey (10.6+).
++#[cfg(not(all(target_os = "macos", not(target_arch = "powerpc"))))]
+ fn exclude_from_time_machine_and_cloud_sync(_: &Path) {}
+ 
+-#[cfg(target_os = "macos")]
++#[cfg(all(target_os = "macos", not(target_arch = "powerpc")))]
+ /// Marks files or directories as excluded from Time Machine and iCloud Drive on macOS
+ fn exclude_from_time_machine_and_cloud_sync(path: &Path) {
+     use core_foundation::base::TCFType;
