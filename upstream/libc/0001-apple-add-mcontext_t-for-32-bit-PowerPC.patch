@@ -1,14 +1,24 @@
-From bc8cea8498bcd56d2ff4898337ea77e8eb3581ee Mon Sep 17 00:00:00 2001
+From 90058136284af2b02c991a2202d22f3ca94752f0 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 15:04:21 -0700
 Subject: [PATCH] apple: add mcontext_t for 32-bit PowerPC
 
-Mac OS X 10.5 on PowerPC (powerpc-apple-darwin) has no machine context definition here, so the crate fails to build for that target (`cannot find type mcontext_t` in ucontext). Add the 32-bit PowerPC exception, thread, float and vector states and `__darwin_mcontext` from the Mac OS X 10.5 SDK (ppc/_structs.h, mach/ppc/_structs.h). The floating-point registers are kept as their bit patterns so the structs stay Eq/Hash.
+Mac OS X 10.5 on PowerPC (powerpc-apple-darwin) has no machine context
+definition here, so the crate fails to build for that target (`cannot find
+type mcontext_t` in ucontext). Add the 32-bit PowerPC exception, thread,
+float and vector states and `__darwin_mcontext`, as defined for
+__DARWIN_UNIX03 in:
+
+https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/bsd/ppc/_structs.h
+https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/osfmk/mach/ppc/_structs.h
+
+The floating-point registers are kept as their bit patterns so the structs
+stay Eq/Hash.
 ---
- src/new/apple/xnu/machine/_mcontext.rs |  2 ++
- src/new/apple/xnu/mod.rs               |  6 ++++
- src/new/apple/xnu/ppc/_mcontext.rs     | 47 ++++++++++++++++++++++++++
- 3 files changed, 55 insertions(+)
+ src/new/apple/xnu/machine/_mcontext.rs |  2 +
+ src/new/apple/xnu/mod.rs               |  6 +++
+ src/new/apple/xnu/ppc/_mcontext.rs     | 51 ++++++++++++++++++++++++++
+ 3 files changed, 59 insertions(+)
  create mode 100644 src/new/apple/xnu/ppc/_mcontext.rs
 
 diff --git a/src/new/apple/xnu/machine/_mcontext.rs b/src/new/apple/xnu/machine/_mcontext.rs
@@ -43,11 +53,15 @@ index 84fd8cb..08a8316 100644
  /// Directory: `machine/`
 diff --git a/src/new/apple/xnu/ppc/_mcontext.rs b/src/new/apple/xnu/ppc/_mcontext.rs
 new file mode 100644
-index 0000000..58f0a5e
+index 0000000..ac3c4b8
 --- /dev/null
 +++ b/src/new/apple/xnu/ppc/_mcontext.rs
-@@ -0,0 +1,47 @@
-+//! Header: `ppc/_structs.h` and `mach/ppc/_structs.h` (Mac OS X 10.5 SDK, 32-bit)
+@@ -0,0 +1,51 @@
++//! Header: `ppc/_structs.h` and `mach/ppc/_structs.h` (32-bit; Mac OS X 10.5, the last
++//! release for PowerPC)
++//!
++//! <https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/bsd/ppc/_structs.h>
++//! <https://github.com/apple-oss-distributions/xnu/blob/xnu-1228.15.4/osfmk/mach/ppc/_structs.h>
 +
 +s! {
 +    pub struct __darwin_ppc_exception_state {
