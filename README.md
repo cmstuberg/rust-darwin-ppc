@@ -6,7 +6,7 @@ Mac itself.
 
 | Rust | Patches | Release | State |
 |---|---|---|---|
-| 1.100.1 | `patches/rust-1.100.1/` (6) | `rust-1.100.1-ppc1` | std, rustc and cargo build and run on a G5 (10.5.8) |
+| 1.100.1 | `patches/rust-1.100.1/` (9) | `rust-1.100.1-ppc3` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
 | 1.94.1 | `patches/rust-1.94.1/` (13) | `rust-1.94.1-ppc1` | same; superseded |
 
 Install with MacPorts through the [ppc-ports](https://github.com/cmstuberg/ppc-ports)
@@ -25,16 +25,32 @@ Tested on a Power Mac G5 running 10.5.8:
   `catch_unwind` (unwinding), `i128`, floating point, files, time.
 - **rustc on the G5**: compiles natively (a small program in about 20 s).
 - **cargo on the G5**: crates.io over HTTPS; `cargo install ripgrep` builds a
-  working `rg` (14.1.1 in about 7 minutes).
+  working `rg` (16.0.0 in about 7 minutes).
+- **C interoperability**: calls between Rust and C built by GCC 15, with
+  structs passed and returned by value both ways, and `repr(C)` layouts, match
+  GCC on Mac OS X (since build 3). Not handled: a struct whose first member is
+  an *array* of `double`/`long long` (C makes it 8-aligned; Rust aligns an array
+  like its element), and the same rule in unions.
 
-## The libc crate
+## Crates that need a fix: rustc-ppc-fixup
 
-Crates from crates.io bring their own `libc`, and upstream `libc` does not know
-this target: since about 0.2.17x its macOS code needs a machine context type
-for each architecture, and has none for 32-bit PowerPC. Crates that use such a
-`libc` fail with ``cannot find type `mcontext_t` ``. The fix is a few lines
-(see `scripts/vendor-fixes.py`); until upstream has it, a patched `libc` is
-substituted with a cargo `[patch]`.
+Some common crates do not know this target yet. Upstream `libc` has no machine
+context type for 32-bit PowerPC Mac OS X (since about 0.2.17x its macOS code
+needs one per architecture: ``cannot find type `mcontext_t` ``; submitted as
+rust-lang/libc#5863), `psm` has no Mach-O assembly for it, and a few crates
+call APIs newer than 10.5.
+
+`scripts/rustc-ppc-fixup` holds those fixes, each behind
+`cfg(target_arch = "powerpc")`, and applies them two ways:
+
+- as cargo's `RUSTC_WRAPPER` (the ppc-ports `cargo` sets it): before rustc
+  compiles one of these crates, or its build script, the fix is made to that
+  copy of the crate in place (crates.io, vendored or git), and rustc runs
+  unchanged. Lock files are left alone, so `--frozen` and vendored builds work.
+- `rustc-ppc-fixup --fix-vendor DIR`: fixes every crate under a `vendor/`
+  directory, such as a Rust source tree's.
+
+It is Perl, so it runs with Leopard's own `/usr/bin/perl` (5.8.8).
 
 ## The patches (1.100.1)
 
@@ -45,7 +61,10 @@ substituted with a cargo `[patch]`.
 | 0003 | std, unwind: Mach thread port as thread id, pthread parker (no libdispatch), `/dev/urandom` (no `CCRandomGenerateBytes`), unwinder from `libgcc_s`, `realpath` into a buffer (NULL allocates only from 10.6), the generic `fs::copy` (no `fclonefileat` or copyfile state queries). |
 | 0004 | Building a PowerPC-hosted rustc from a modern Mac: `rustc_llvm` links GCC's libstdc++ and keeps the libstdc++ ABI flag; a cross-compiled host with its own runnable `llvm-config` uses it; the new target is listed as missing from stage0. |
 | 0005 | cargo: no Time Machine exclusion key on 10.5 (`CFURLSetResourcePropertyForKey` is 10.6+). |
-| 0006 | Vendored crates, as made by `scripts/vendor-fixes.py`: `object` (big-endian Mach-O relocations were encoded wrong), `ar_archive_writer` (big-endian archive symbol table), `libc` (PowerPC machine context), `psm` (Mach-O PowerPC assembly), `objc2`/`objc2-encode` (`_stret` sends, 16-byte `long double`), `ctrlc` (no libdispatch), `curl` (no named constructor symbol), `libgit2-sys` (TLS via OpenSSL), `os_info` (`sw_vers`), `cargo-util`. |
+| 0006 | Vendored crates, as made by `scripts/vendor-fixes.py` (since replaced by `rustc-ppc-fixup --fix-vendor`): `object` (big-endian Mach-O relocations were encoded wrong), `ar_archive_writer` (big-endian archive symbol table), `libc` (PowerPC machine context), `psm` (Mach-O PowerPC assembly), `objc2`/`objc2-encode` (`_stret` sends, 16-byte `long double`), `ctrlc` (no libdispatch), `curl` (no named constructor symbol), `libgit2-sys` (TLS via OpenSSL), `os_info` (`sw_vers`), `cargo-util`. |
+| 0007 | Rust programs unwind with Mac OS X 10.5's own `/usr/lib/libgcc_s.1.dylib`, linked by path: `-lgcc_s.1` found GCC 15's newer one first, whose unwinder crashed taking backtraces. |
+| 0008 | The Mac OS X C ABI: aggregates are passed by value (in GPRs, then the parameter area) instead of the 32-bit SysV pointer to a copy; `repr(C)` structs follow the power alignment rule (`TargetDataLayout::power_alignment`); `-Ldir`/`-Fdir` as one argument, which ld64-97 needs through Apple's GCC 4.0. |
+| 0009 | Vendored crates refreshed with `rustc-ppc-fixup --fix-vendor` (`psm` assembly that Leopard's own assembler takes too). |
 
 ## Building
 
@@ -69,7 +88,7 @@ On the build Mac:
    (`PPC_CC`/`PPC_CXX`: the Darwin PowerPC clang with the 10.5 SDK and GCC 15's
    libstdc++, see llvm-darwin-ppc)
 5. `PPC_LINK_HOST=your-ppc-mac PPC_DEPS=... scripts/build.sh rustc-1.100.1-src`
-6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 1`
+6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 3`
    cuts the release archive (on the PowerPC Mac, in `~/rust-release`).
 
 `ppc-remote-cc` is the linker for the PowerPC target: it copies the link's
@@ -79,10 +98,12 @@ rustc's `llvm-config` questions for the PowerPC Mac's LLVM.
 
 ### A newer Rust
 
-Apply 0001-0005 (most hunks carry over; fix the rest by hand), then run
-`scripts/vendor-fixes.py rustc-X.Y.Z-src`: it applies the vendored-crate fixes
-to every crate version the release ships, updates their checksums, and reports
-anything it could not place.
+Apply 0001-0005, 0007 and 0008 (most hunks carry over; fix the rest by hand),
+then run `scripts/rustc-ppc-fixup --fix-vendor rustc-X.Y.Z-src/vendor`: it
+applies the crate fixes to every crate version the release ships, updates their
+checksums, and lists what it changed (`CARGO_PPC_FIXUP_VERBOSE=1` also names
+fixes that no longer find their place, often because a crate no longer needs
+them).
 
 ## Licence
 

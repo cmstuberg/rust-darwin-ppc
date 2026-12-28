@@ -1,7 +1,7 @@
 From fb045b32fe827b94090a37222635447d771900a5 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 13:11:48 -0700
-Subject: [PATCH 3/6] std, unwind: Mac OS X 10.5 PowerPC
+Subject: [PATCH 3/9] std, unwind: Mac OS X 10.5 PowerPC
 
 Mach thread port as thread id, pthread parker (no libdispatch), /dev/urandom (no CCRandomGenerateBytes), unwinder from libgcc_s, realpath into a PATH_MAX buffer (NULL allocates only from 10.6), generic fs::copy (no fclonefileat or copyfile state).
 ---

@@ -1,0 +1,49 @@
+From 31fa7f8b8bd4ff51b265c81ad74afc47d3622024 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 13:05:13 -0700
+Subject: [PATCH 7/9] powerpc-apple-darwin: unwind with Mac OS X 10.5 own
+ libgcc_s
+
+Link /usr/lib/libgcc_s.1.dylib by path and first (target pre_link_args) instead of -lgcc_s.1, which found GCC 15 libgcc_s first; its unwinder crashed taking backtraces (cargo with RUST_BACKTRACE=1).
+---
+ .../rustc_target/src/spec/targets/powerpc_apple_darwin.rs | 7 +++++++
+ library/unwind/src/lib.rs                                 | 8 ++++----
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+index 3aba341339..390293b14e 100644
+--- a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
++++ b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+@@ -22,6 +22,13 @@ pub(crate) fn target() -> Target {
+             mcount: "\u{1}mcount".into(),
+             // libc functions std uses that Mac OS X 10.5 lacks (openat, strnlen,
+             // posix_memalign, ...) come from MacPorts' legacy-support.
++            // The unwinder: Mac OS X 10.5's own libgcc_s, by path and first, so the
++            // _Unwind_* functions bind to it rather than to a newer GCC's libgcc_s
++            // that the linker would find first through -lgcc_s.1.
++            pre_link_args: TargetOptions::link_args(
++                LinkerFlavor::Darwin(Cc::Yes, Lld::No),
++                &["/usr/lib/libgcc_s.1.dylib"],
++            ),
+             late_link_args: TargetOptions::link_args(
+                 LinkerFlavor::Darwin(Cc::Yes, Lld::No),
+                 &["/opt/local/lib/libMacportsLegacySupport.a"],
+diff --git a/library/unwind/src/lib.rs b/library/unwind/src/lib.rs
+index c6e951bef5..fe241e3992 100644
+--- a/library/unwind/src/lib.rs
++++ b/library/unwind/src/lib.rs
+@@ -59,10 +59,10 @@ cfg_select! {
+ #[link(name = "unwind")]
+ unsafe extern "C" {}
+ 
+-// Mac OS X 10.5 has the unwinder in libgcc_s, not yet in libSystem (10.6).
+-#[cfg(all(target_vendor = "apple", target_arch = "powerpc"))]
+-#[link(name = "gcc_s.1")]
+-unsafe extern "C" {}
++// Mac OS X 10.5 has the unwinder in libgcc_s, not yet in libSystem (10.6). The
++// powerpc-apple-darwin target links the system one, /usr/lib/libgcc_s.1.dylib,
++// by path (see its pre_link_args): `-lgcc_s.1` would find GCC's newer libgcc_s
++// first, whose unwinder fails on these frames.
+ 
+ #[cfg(all(target_env = "musl", not(target_abi = "pauthtest")))]
+ cfg_select! {

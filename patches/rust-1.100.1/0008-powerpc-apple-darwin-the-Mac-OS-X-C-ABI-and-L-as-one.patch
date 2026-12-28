@@ -1,0 +1,185 @@
+From b79ad8bb972821408a674fef0637bc28a82cf53e Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:05:51 -0700
+Subject: [PATCH 8/9] powerpc-apple-darwin: the Mac OS X C ABI, and -L as one
+ argument
+
+Aggregates are passed by value (byval: GPRs, then the parameter area), as Apple GCC does; the 32-bit SysV rule (a pointer to a copy) was used before. repr(C) structs follow the power alignment rule (TargetDataLayout::power_alignment): a first member double/long long, or a struct starting with one, makes the struct 8-aligned; later members are placed at their unadjusted alignment. Library and framework paths go to the linker as -Ldir/-Fdir: ld64-97 misreads -L dir through Apple GCC 4.0.
+---
+ compiler/rustc_abi/src/layout.rs              | 43 ++++++++++++++++++-
+ compiler/rustc_abi/src/lib.rs                 |  7 +++
+ compiler/rustc_codegen_ssa/src/back/linker.rs | 18 ++++++++
+ compiler/rustc_target/src/callconv/powerpc.rs | 11 ++++-
+ compiler/rustc_target/src/spec/mod.rs         |  3 ++
+ 5 files changed, 80 insertions(+), 2 deletions(-)
+
+diff --git a/compiler/rustc_abi/src/layout.rs b/compiler/rustc_abi/src/layout.rs
+index e8779d6ee6..aa374a2d5b 100644
+--- a/compiler/rustc_abi/src/layout.rs
++++ b/compiler/rustc_abi/src/layout.rs
+@@ -196,7 +196,15 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             align: element.align,
+             size,
+             max_repr_align: None,
+-            unadjusted_abi_align: element.align.abi,
++            // Under the power alignment rule, an array of structs that the rule made
++            // 8-aligned is placed like its element where it is not a first member.
++            unadjusted_abi_align: if self.cx.data_layout().power_alignment
++                && element.max_repr_align.is_none()
++            {
++                element.unadjusted_abi_align
++            } else {
++                element.align.abi
++            },
+             randomization_seed: element.randomization_seed.wrapping_add(Hash64::new(count)),
+         })
+     }
+@@ -1252,6 +1260,14 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             align = align.max(prefix_align);
+             offset = prefix_size.align_to(prefix_align);
+         }
++        // The power alignment rule (`TargetDataLayout::power_alignment`), as GCC
++        // applies it to C structs on 32-bit PowerPC Mac OS X.
++        let power = dl.power_alignment
++            && repr.c()
++            && pack.is_none()
++            && !matches!(kind, StructKind::Prefixed(..));
++        let mut power_seen_first = false;
++        let mut power_align = Align::ONE;
+         for &i in &in_memory_order {
+             let field = &fields[i];
+             if let Some(unsized_field) = unsized_field {
+@@ -1269,9 +1285,29 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             // Invariant: offset < dl.obj_size_bound() <= 1<<61
+             let field_align = if let Some(pack) = pack {
+                 field.align.min(AbiAlign::new(pack))
++            } else if power && power_seen_first && field.max_repr_align.is_none() {
++                // Past the first member, a struct that this rule made 8-aligned is
++                // placed at the alignment of its own members (a `double` at 4).
++                AbiAlign::new(field.unadjusted_abi_align)
+             } else {
+                 field.align
+             };
++            if power && !power_seen_first && !field.is_zst() {
++                // The first member: a `double` or `long long`, or a struct that starts
++                // with one, makes this struct 8-aligned.
++                power_seen_first = true;
++                power_align = match &field.backend_repr {
++                    BackendRepr::Scalar(s)
++                        if matches!(
++                            s.primitive(),
++                            Primitive::Float(crate::Float::F64) | Primitive::Int(Integer::I64, _)
++                        ) =>
++                    {
++                        Align::EIGHT
++                    }
++                    _ => field.align.abi,
++                };
++            }
+             offset = offset.align_to(field_align.abi);
+             align = align.max(field_align.abi);
+             max_repr_align = max_repr_align.max(field.max_repr_align);
+@@ -1301,6 +1337,11 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+         // The unadjusted ABI alignment does not include repr(align), but does include repr(pack).
+         // See documentation on `LayoutData::unadjusted_abi_align`.
+         let unadjusted_abi_align = align;
++        if power {
++            // Like repr(align), this is not part of the unadjusted alignment: where
++            // the struct is not the first member of another, it is placed at that.
++            align = align.max(power_align);
++        }
+         if let Some(repr_align) = repr.align {
+             align = align.max(repr_align);
+         }
+diff --git a/compiler/rustc_abi/src/lib.rs b/compiler/rustc_abi/src/lib.rs
+index 56cfbf138a..2a8aa489bf 100644
+--- a/compiler/rustc_abi/src/lib.rs
++++ b/compiler/rustc_abi/src/lib.rs
+@@ -350,6 +350,12 @@ pub struct TargetDataLayout {
+     /// Note: This isn't in LLVM's data layout string, it is `short_enum`
+     /// so the only valid spec for LLVM is c_int::BITS or 8
+     pub c_enum_min_size: Integer,
++
++    /// The "power" alignment rule of 32-bit PowerPC Mac OS X (as on AIX), for
++    /// `repr(C)` structs: a member wider than 4 bytes (`double`, `long long`) is
++    /// placed at 4, but a struct whose first member is one, or starts with one, is
++    /// 8-aligned as a whole. See `LayoutCalculator::univariant_biased`.
++    pub power_alignment: bool,
+ }
+ 
+ impl Default for TargetDataLayout {
+@@ -383,6 +389,7 @@ impl Default for TargetDataLayout {
+             address_space_info: vec![],
+             instruction_address_space: AddressSpace::ZERO,
+             c_enum_min_size: Integer::I32,
++            power_alignment: false,
+         }
+     }
+ }
+diff --git a/compiler/rustc_codegen_ssa/src/back/linker.rs b/compiler/rustc_codegen_ssa/src/back/linker.rs
+index 2b9ed32f22..bfb5d15546 100644
+--- a/compiler/rustc_codegen_ssa/src/back/linker.rs
++++ b/compiler/rustc_codegen_ssa/src/back/linker.rs
+@@ -650,7 +650,25 @@ impl<'a> Linker for GccLinker<'a> {
+         }
+     }
+ 
++    fn include_path(&mut self, path: &Path) {
++        if self.sess.target.is_like_darwin && self.sess.target.arch == Arch::PowerPC {
++            // Mac OS X 10.5's ld64 misreads `-L dir` as two arguments, and Apple's
++            // GCC 4.0 driver hands them on as given: `-Ldir` works with every linker.
++            let mut arg = OsString::from("-L");
++            arg.push(path);
++            self.link_or_cc_arg(arg);
++        } else {
++            self.link_or_cc_args(&["-L"]).link_or_cc_arg(path);
++        }
++    }
++
+     fn framework_path(&mut self, path: &Path) {
++        if self.sess.target.is_like_darwin && self.sess.target.arch == Arch::PowerPC {
++            let mut arg = OsString::from("-F");
++            arg.push(path);
++            self.link_or_cc_arg(arg);
++            return;
++        }
+         self.link_or_cc_arg("-F").link_or_cc_arg(path);
+     }
+     fn full_relro(&mut self) {
+diff --git a/compiler/rustc_target/src/callconv/powerpc.rs b/compiler/rustc_target/src/callconv/powerpc.rs
+index 2b6a104e12..c077c9fe0b 100644
+--- a/compiler/rustc_target/src/callconv/powerpc.rs
++++ b/compiler/rustc_target/src/callconv/powerpc.rs
+@@ -25,8 +25,17 @@ where
+         }
+         return;
+     }
+-    if arg.layout.pass_indirectly_in_non_rustic_abis(cx) || arg.layout.is_aggregate() {
++    if arg.layout.pass_indirectly_in_non_rustic_abis(cx) {
+         arg.make_indirect();
++    } else if arg.layout.is_aggregate() {
++        if cx.target_spec().is_like_darwin {
++            // Mac OS X passes an aggregate by value: its bytes go into the parameter
++            // area (the next GPRs, then the stack), as Apple's GCC does. (The 32-bit
++            // SysV ABI passes a pointer to a copy.)
++            arg.pass_by_stack_offset(None);
++        } else {
++            arg.make_indirect();
++        }
+     } else {
+         arg.extend_integer_width_to(32);
+     }
+diff --git a/compiler/rustc_target/src/spec/mod.rs b/compiler/rustc_target/src/spec/mod.rs
+index 6e09a5a405..ed6cec7977 100644
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -2073,6 +2073,9 @@ impl Target {
+         ))
+         .map_err(|err| TargetDataLayoutError::InvalidBitsSize { err })?;
+ 
++        // Mac OS X on 32-bit PowerPC lays out C structs by the power alignment rule.
++        dl.power_alignment = self.arch == Arch::PowerPC && self.is_like_darwin;
++
+         Ok(dl)
+     }
+ 

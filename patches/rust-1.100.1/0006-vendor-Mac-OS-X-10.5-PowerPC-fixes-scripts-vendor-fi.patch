@@ -1,7 +1,7 @@
 From b52aea745cf5a814db337ecace14cbe46e069e72 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 13:11:53 -0700
-Subject: [PATCH 6/6] vendor: Mac OS X 10.5 PowerPC fixes
+Subject: [PATCH 6/9] vendor: Mac OS X 10.5 PowerPC fixes
  (scripts/vendor-fixes.py of rust-darwin-ppc)
 
 object: big-endian Mach-O relocations; ar_archive_writer: big-endian symbol table for PowerPC Mach-O; libc: ppc mcontext_t; psm: Mach-O ppc assembly; objc2, objc2-encode: stret, 16-byte long double; ctrlc: no libdispatch; curl: no named constructor symbol; libgit2-sys: TLS via OpenSSL; os_info: sw_vers; cargo-util: no CFURL backup key.
