@@ -39,8 +39,8 @@ Tested on a Power Mac G5 running 10.5.8:
 
 Some common crates do not know this target yet. Upstream `libc` has no machine
 context type for 32-bit PowerPC Mac OS X (since about 0.2.17x its macOS code
-needs one per architecture: ``cannot find type `mcontext_t` ``; submitted as
-rust-lang/libc#5863), `psm` has no Mach-O assembly for it, a few crates
+needs one per architecture: ``cannot find type `mcontext_t` ``. Upstream
+declined it, rust-lang/libc#5863: libc only supports targets rustc has), `psm` has no Mach-O assembly for it, a few crates
 call APIs newer than 10.5, and `cc` (with `mlir-sys` and `tblgen`) would link
 C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++).
 
