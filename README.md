@@ -6,7 +6,7 @@ Mac itself.
 
 | Rust | Patches | Release | State |
 |---|---|---|---|
-| 1.100.1 | `patches/rust-1.100.1/` (9) | `rust-1.100.1-ppc3` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
+| 1.100.1 | `patches/rust-1.100.1/` (11) | `rust-1.100.1-ppc4` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
 | 1.94.1 | `patches/rust-1.94.1/` (13) | `rust-1.94.1-ppc1` | same; superseded |
 
 Install with MacPorts through the [ppc-ports](https://github.com/cmstuberg/ppc-ports)
@@ -27,18 +27,22 @@ Tested on a Power Mac G5 running 10.5.8:
 - **cargo on the G5**: crates.io over HTTPS; `cargo install ripgrep` builds a
   working `rg` (16.0.0 in about 7 minutes).
 - **C interoperability**: calls between Rust and C built by GCC 15, with
-  structs passed and returned by value both ways, and `repr(C)` layouts, match
-  GCC on Mac OS X (since build 3). Not handled: a struct whose first member is
-  an *array* of `double`/`long long` (C makes it 8-aligned; Rust aligns an array
-  like its element), and the same rule in unions.
+  structs passed and returned by value both ways, and `repr(C)` sizes and
+  offsets, match GCC on Mac OS X; alignments match clang's (so bindgen's layout
+  tests pass). Not handled: the power alignment rule in unions.
+- **C++ built by GCC**: Rust programs link GCC 15's `libgcc_s.1.1` (emulated
+  thread-local storage) and `libatomic`, so crates that link MacPorts' LLVM or
+  MLIR statically (`llvm-sys`, `mlir-sys`) work: the Vx compiler builds and
+  runs its programs.
 
 ## Crates that need a fix: rustc-ppc-fixup
 
 Some common crates do not know this target yet. Upstream `libc` has no machine
 context type for 32-bit PowerPC Mac OS X (since about 0.2.17x its macOS code
 needs one per architecture: ``cannot find type `mcontext_t` ``; submitted as
-rust-lang/libc#5863), `psm` has no Mach-O assembly for it, and a few crates
-call APIs newer than 10.5.
+rust-lang/libc#5863), `psm` has no Mach-O assembly for it, a few crates
+call APIs newer than 10.5, and `cc` (with `mlir-sys` and `tblgen`) would link
+C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++).
 
 `scripts/rustc-ppc-fixup` holds those fixes, each behind
 `cfg(target_arch = "powerpc")`, and applies them two ways:
@@ -65,6 +69,8 @@ It is Perl, so it runs with Leopard's own `/usr/bin/perl` (5.8.8).
 | 0007 | Rust programs unwind with Mac OS X 10.5's own `/usr/lib/libgcc_s.1.dylib`, linked by path: `-lgcc_s.1` found GCC 15's newer one first, whose unwinder crashed taking backtraces. |
 | 0008 | The Mac OS X C ABI: aggregates are passed by value (in GPRs, then the parameter area) instead of the 32-bit SysV pointer to a copy; `repr(C)` structs follow the power alignment rule (`TargetDataLayout::power_alignment`); `-Ldir`/`-Fdir` as one argument, which ld64-97 needs through Apple's GCC 4.0. |
 | 0009 | Vendored crates refreshed with `rustc-ppc-fixup --fix-vendor` (`psm` assembly that Leopard's own assembler takes too). |
+| 0010 | The power alignment rule as clang models it: such a struct keeps alignment 4 and has its size rounded up to 8 (GCC's sizes and offsets, clang's alignment); arrays of them carry it too. Replaces 0008's 8-byte alignment. |
+| 0011 | Link GCC 15's `libgcc_s.1.1` and `libatomic` after the system's `libgcc_s` (no unwinder in either). |
 
 ## Building
 
@@ -88,7 +94,7 @@ On the build Mac:
    (`PPC_CC`/`PPC_CXX`: the Darwin PowerPC clang with the 10.5 SDK and GCC 15's
    libstdc++, see llvm-darwin-ppc)
 5. `PPC_LINK_HOST=your-ppc-mac PPC_DEPS=... scripts/build.sh rustc-1.100.1-src`
-6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 3`
+6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 4`
    cuts the release archive (on the PowerPC Mac, in `~/rust-release`).
 
 `ppc-remote-cc` is the linker for the PowerPC target: it copies the link's
@@ -98,7 +104,7 @@ rustc's `llvm-config` questions for the PowerPC Mac's LLVM.
 
 ### A newer Rust
 
-Apply 0001-0005, 0007 and 0008 (most hunks carry over; fix the rest by hand),
+Apply 0001-0005, 0007, 0008, 0010 and 0011 (most hunks carry over; fix the rest by hand),
 then run `scripts/rustc-ppc-fixup --fix-vendor rustc-X.Y.Z-src/vendor`: it
 applies the crate fixes to every crate version the release ships, updates their
 checksums, and lists what it changed (`CARGO_PPC_FIXUP_VERBOSE=1` also names

@@ -1,0 +1,145 @@
+From ef92d21047dccc7fd9eff2aae2523f774bce80ef Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:45:48 -0700
+Subject: [PATCH 10/11] powerpc-apple-darwin: the power alignment rule as clang
+ models it
+
+A repr(C) struct starting with a double/long long (or a struct or array that does) keeps alignment 4 and has its size rounded up to 8, instead of becoming 8-aligned: the same sizes, offsets and strides as GCC, and the alignment clang (and so bindgen layout tests) report; GCC places such a struct at 8 only standing alone. The mark travels in unadjusted_abi_align, unused on this target, so arrays carry it too: a first member double[2] now rounds as in C.
+---
+ compiler/rustc_abi/src/layout.rs | 63 ++++++++++++++++++--------------
+ compiler/rustc_abi/src/lib.rs    |  6 ++-
+ 2 files changed, 39 insertions(+), 30 deletions(-)
+
+diff --git a/compiler/rustc_abi/src/layout.rs b/compiler/rustc_abi/src/layout.rs
+index aa374a2d5b..5c926e4466 100644
+--- a/compiler/rustc_abi/src/layout.rs
++++ b/compiler/rustc_abi/src/layout.rs
+@@ -165,6 +165,26 @@ impl<F> LayoutCalculatorError<F> {
+     }
+ }
+ 
++/// Under the power alignment rule (`TargetDataLayout::power_alignment`): whether a
++/// type starts with a member wider than 4 bytes: a `double` or `long long`, or a
++/// struct or array marked by `univariant_biased`/`array_like` as starting with one
++/// (an unadjusted alignment of 8 above its alignment).
++fn power_starts_wide<FieldIdx: Idx, VariantIdx: Idx>(
++    l: &LayoutData<FieldIdx, VariantIdx>,
++) -> bool {
++    match &l.backend_repr {
++        BackendRepr::Scalar(s)
++            if matches!(
++                s.primitive(),
++                Primitive::Float(crate::Float::F64) | Primitive::Int(Integer::I64, _)
++            ) =>
++        {
++            true
++        }
++        _ => l.unadjusted_abi_align >= Align::EIGHT && l.unadjusted_abi_align > l.align.abi,
++    }
++}
++
+ type LayoutCalculatorResult<FieldIdx, VariantIdx, F> =
+     Result<LayoutData<FieldIdx, VariantIdx>, LayoutCalculatorError<F>>;
+ 
+@@ -196,12 +216,13 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             align: element.align,
+             size,
+             max_repr_align: None,
+-            // Under the power alignment rule, an array of structs that the rule made
+-            // 8-aligned is placed like its element where it is not a first member.
++            // Under the power alignment rule, an array of `double`, `long long`, or of
++            // structs that start with one, rounds up a struct it is the first member
++            // of, as its element would: carry the mark.
+             unadjusted_abi_align: if self.cx.data_layout().power_alignment
+-                && element.max_repr_align.is_none()
++                && power_starts_wide(element)
+             {
+-                element.unadjusted_abi_align
++                element.align.abi.max(Align::EIGHT)
+             } else {
+                 element.align.abi
+             },
+@@ -1267,7 +1288,7 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             && pack.is_none()
+             && !matches!(kind, StructKind::Prefixed(..));
+         let mut power_seen_first = false;
+-        let mut power_align = Align::ONE;
++        let mut power_round = false;
+         for &i in &in_memory_order {
+             let field = &fields[i];
+             if let Some(unsized_field) = unsized_field {
+@@ -1285,28 +1306,14 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+             // Invariant: offset < dl.obj_size_bound() <= 1<<61
+             let field_align = if let Some(pack) = pack {
+                 field.align.min(AbiAlign::new(pack))
+-            } else if power && power_seen_first && field.max_repr_align.is_none() {
+-                // Past the first member, a struct that this rule made 8-aligned is
+-                // placed at the alignment of its own members (a `double` at 4).
+-                AbiAlign::new(field.unadjusted_abi_align)
+             } else {
+                 field.align
+             };
+             if power && !power_seen_first && !field.is_zst() {
+-                // The first member: a `double` or `long long`, or a struct that starts
+-                // with one, makes this struct 8-aligned.
++                // The first member: a `double` or `long long`, or a struct or array
++                // that starts with one, rounds this struct's size up to 8.
+                 power_seen_first = true;
+-                power_align = match &field.backend_repr {
+-                    BackendRepr::Scalar(s)
+-                        if matches!(
+-                            s.primitive(),
+-                            Primitive::Float(crate::Float::F64) | Primitive::Int(Integer::I64, _)
+-                        ) =>
+-                    {
+-                        Align::EIGHT
+-                    }
+-                    _ => field.align.abi,
+-                };
++                power_round = power_starts_wide(field);
+             }
+             offset = offset.align_to(field_align.abi);
+             align = align.max(field_align.abi);
+@@ -1337,11 +1344,6 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+         // The unadjusted ABI alignment does not include repr(align), but does include repr(pack).
+         // See documentation on `LayoutData::unadjusted_abi_align`.
+         let unadjusted_abi_align = align;
+-        if power {
+-            // Like repr(align), this is not part of the unadjusted alignment: where
+-            // the struct is not the first member of another, it is placed at that.
+-            align = align.max(power_align);
+-        }
+         if let Some(repr_align) = repr.align {
+             align = align.max(repr_align);
+         }
+@@ -1350,7 +1352,12 @@ impl<Cx: HasDataLayout> LayoutCalculator<Cx> {
+ 
+         debug!("univariant min_size: {:?}", offset);
+         let min_size = offset;
+-        let size = min_size.align_to(align);
++        let size = min_size.align_to(if power_round { align.max(Align::EIGHT) } else { align });
++        // The mark of such a struct, for a struct or array that has it first
++        // (see `power_starts_wide`): the unadjusted alignment is otherwise unused
++        // on this target.
++        let unadjusted_abi_align =
++            if power_round { unadjusted_abi_align.max(Align::EIGHT) } else { unadjusted_abi_align };
+         // FIXME(oli-obk): deduplicate and harden these checks
+         if size.bytes() >= dl.obj_size_bound() {
+             return Err(LayoutCalculatorError::SizeOverflow);
+diff --git a/compiler/rustc_abi/src/lib.rs b/compiler/rustc_abi/src/lib.rs
+index 2a8aa489bf..9d1ab9f74a 100644
+--- a/compiler/rustc_abi/src/lib.rs
++++ b/compiler/rustc_abi/src/lib.rs
+@@ -353,8 +353,10 @@ pub struct TargetDataLayout {
+ 
+     /// The "power" alignment rule of 32-bit PowerPC Mac OS X (as on AIX), for
+     /// `repr(C)` structs: a member wider than 4 bytes (`double`, `long long`) is
+-    /// placed at 4, but a struct whose first member is one, or starts with one, is
+-    /// 8-aligned as a whole. See `LayoutCalculator::univariant_biased`.
++    /// placed at 4, but a struct whose first member is one, or starts with one, has
++    /// its size rounded up to 8. (GCC also places such a struct at 8 when it stands
++    /// alone; clang calls that its preferred alignment and keeps 4 as its
++    /// alignment, as Rust does.) See `LayoutCalculator::univariant_biased`.
+     pub power_alignment: bool,
+ }
+ 
