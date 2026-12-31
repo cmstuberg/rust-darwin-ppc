@@ -1,7 +1,7 @@
 From 7ca3d2fdac63aef9671cf9c09c517e3e3796b995 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 13:11:47 -0700
-Subject: [PATCH 02/12] rustc_codegen_ssa: PowerPC Mach-O and Mac OS X 10.5
+Subject: [PATCH 02/13] rustc_codegen_ssa: PowerPC Mach-O and Mac OS X 10.5
 
 ld64 arch name ppc; PPC_RELOC_VANILLA for the exported-symbols helper; no LC_BUILD_VERSION (ld64-97 predates it); crate metadata in __DATA,__rustc (ld64-97 drops sections whose names start with a dot; the reader accepts both); SDK /Developer/SDKs/MacOSX10.5.sdk (10.5 xcrun has no --show-sdk-path).
 ---

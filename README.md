@@ -6,7 +6,7 @@ Mac itself.
 
 | Rust | Patches | Release | State |
 |---|---|---|---|
-| 1.100.1 | `patches/rust-1.100.1/` (12) | `rust-1.100.1-ppc5` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
+| 1.100.1 | `patches/rust-1.100.1/` (13) | `rust-1.100.1-ppc6` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
 | 1.94.1 | `patches/rust-1.94.1/` (13) | `rust-1.94.1-ppc1` | same; superseded |
 
 Install with MacPorts through the [ppc-ports](https://github.com/cmstuberg/ppc-ports)
@@ -49,7 +49,7 @@ call APIs newer than 10.5, and `cc` (with `mlir-sys` and `tblgen`) would link
 C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++),
 and `native-tls` would use Security framework calls from 10.6 and later (on
 PowerPC it takes its OpenSSL backend, as on other Unixes). Others: `objc` 0.2
-(no PowerPC message sends), `core-graphics-types`, `serial2`.
+(no PowerPC message sends), `core-graphics-types`, `serial2`, `sysinfo`.
 
 `scripts/rustc-ppc-fixup` holds those fixes, each behind
 `cfg(target_arch = "powerpc")`, and applies them two ways:
@@ -82,6 +82,7 @@ already-extracted crates first.
 | 0010 | The power alignment rule as clang models it: such a struct keeps alignment 4 and has its size rounded up to 8 (GCC's sizes and offsets, clang's alignment); arrays of them carry it too. Replaces 0008's 8-byte alignment. |
 | 0011 | Link GCC 15's `libgcc_s.1.1` and `libatomic` after the system's `libgcc_s` (no unwinder in either). |
 | 0012 | 64-bit atomics through `libatomic` (`max_atomic_width` 64). |
+| 0013 | Unwind with MacPorts' `libunwind` instead of 0007's system `libgcc_s`: a `DYLD_LIBRARY_PATH` holding GCC's libraries (some MacPorts ports set one) swaps the system `libgcc_s` for GCC 15's by file name, whose unwinder crashes on Rust frames. |
 
 ## Building
 
@@ -105,7 +106,7 @@ On the build Mac:
    (`PPC_CC`/`PPC_CXX`: the Darwin PowerPC clang with the 10.5 SDK and GCC 15's
    libstdc++, see llvm-darwin-ppc)
 5. `PPC_LINK_HOST=your-ppc-mac PPC_DEPS=... scripts/build.sh rustc-1.100.1-src`
-6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 5`
+6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 6`
    cuts the release archive (on the PowerPC Mac, in `~/rust-release`).
 
 `ppc-remote-cc` is the linker for the PowerPC target: it copies the link's
@@ -115,7 +116,7 @@ rustc's `llvm-config` questions for the PowerPC Mac's LLVM.
 
 ### A newer Rust
 
-Apply 0001-0005, 0007, 0008, 0010, 0011 and 0012 (most hunks carry over; fix the rest by hand),
+Apply 0001-0005, 0008 and 0010-0013 (most hunks carry over; fix the rest by hand),
 then run `scripts/rustc-ppc-fixup --fix-vendor rustc-X.Y.Z-src/vendor`: it
 applies the crate fixes to every crate version the release ships, updates their
 checksums, and lists what it changed (`CARGO_PPC_FIXUP_VERBOSE=1` also names

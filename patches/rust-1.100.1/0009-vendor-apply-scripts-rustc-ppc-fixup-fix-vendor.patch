@@ -1,7 +1,7 @@
 From 9f6d4054c96a4b3f48995148eaf52acbf0dca03f Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 15:05:53 -0700
-Subject: [PATCH 09/12] vendor: apply scripts/rustc-ppc-fixup --fix-vendor
+Subject: [PATCH 09/13] vendor: apply scripts/rustc-ppc-fixup --fix-vendor
 
 psm: Mach-O assembly that Mac OS X 10.5 own assembler also takes; libc: the mcontext_t file as submitted upstream.
 ---

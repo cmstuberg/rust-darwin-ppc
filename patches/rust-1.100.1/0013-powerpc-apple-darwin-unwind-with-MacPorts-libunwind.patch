@@ -1,0 +1,52 @@
+From 14f0770ddc526299f22e0456f6afec47e39c06c8 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 09:42:46 -0700
+Subject: [PATCH 13/13] powerpc-apple-darwin: unwind with MacPorts libunwind
+
+Link /opt/local/lib/libunwind.1.dylib first instead of /usr/lib/libgcc_s.1.dylib: a DYLD_LIBRARY_PATH holding GCC libraries (some MacPorts ports set one) swaps the system libgcc_s for GCC 15 one by file name, whose unwinder fails on these frames (cargo crashed with RUST_BACKTRACE=1). MacPorts own Rust builds link this libunwind first too.
+---
+ .../src/spec/targets/powerpc_apple_darwin.rs          | 11 +++++++----
+ library/unwind/src/lib.rs                             |  6 ++----
+ 2 files changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+index 38d39fe717..b0eefb1780 100644
+--- a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
++++ b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+@@ -27,12 +27,15 @@ pub(crate) fn target() -> Target {
+             mcount: "\u{1}mcount".into(),
+             // libc functions std uses that Mac OS X 10.5 lacks (openat, strnlen,
+             // posix_memalign, ...) come from MacPorts' legacy-support.
+-            // The unwinder: Mac OS X 10.5's own libgcc_s, by path and first, so the
+-            // _Unwind_* functions bind to it rather than to a newer GCC's libgcc_s
+-            // that the linker would find first through -lgcc_s.1.
++            // The unwinder: MacPorts' libunwind (LLVM's), by path and first, so the
++            // _Unwind_* functions bind to it. Not a libgcc_s: GCC 15's unwinder fails
++            // on these frames, and Mac OS X 10.5's own (/usr/lib/libgcc_s.1.dylib)
++            // is swapped for GCC's by any DYLD_LIBRARY_PATH holding GCC's libraries,
++            // which dyld matches by file name. MacPorts' own Rust builds link this
++            // libunwind first too (its rust PortGroup adds -lunwind before 10.6).
+             pre_link_args: TargetOptions::link_args(
+                 LinkerFlavor::Darwin(Cc::Yes, Lld::No),
+-                &["/usr/lib/libgcc_s.1.dylib"],
++                &["/opt/local/lib/libunwind.1.dylib"],
+             ),
+             // GCC 15's runtime support library, which gcc links by default and
+             // -nodefaultlibs leaves out: emulated thread-local storage
+diff --git a/library/unwind/src/lib.rs b/library/unwind/src/lib.rs
+index fe241e3992..efbcd9b00f 100644
+--- a/library/unwind/src/lib.rs
++++ b/library/unwind/src/lib.rs
+@@ -59,10 +59,8 @@ cfg_select! {
+ #[link(name = "unwind")]
+ unsafe extern "C" {}
+ 
+-// Mac OS X 10.5 has the unwinder in libgcc_s, not yet in libSystem (10.6). The
+-// powerpc-apple-darwin target links the system one, /usr/lib/libgcc_s.1.dylib,
+-// by path (see its pre_link_args): `-lgcc_s.1` would find GCC's newer libgcc_s
+-// first, whose unwinder fails on these frames.
++// Mac OS X 10.5 has no unwinder in libSystem (10.6+). The powerpc-apple-darwin
++// target links MacPorts' libunwind by path (see its pre_link_args).
+ 
+ #[cfg(all(target_env = "musl", not(target_abi = "pauthtest")))]
+ cfg_select! {

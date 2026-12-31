@@ -1,7 +1,7 @@
 From ef92d21047dccc7fd9eff2aae2523f774bce80ef Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 15:45:48 -0700
-Subject: [PATCH 10/12] powerpc-apple-darwin: the power alignment rule as clang
+Subject: [PATCH 10/13] powerpc-apple-darwin: the power alignment rule as clang
  models it
 
 A repr(C) struct starting with a double/long long (or a struct or array that does) keeps alignment 4 and has its size rounded up to 8, instead of becoming 8-aligned: the same sizes, offsets and strides as GCC, and the alignment clang (and so bindgen layout tests) report; GCC places such a struct at 8 only standing alone. The mark travels in unadjusted_abi_align, unused on this target, so arrays carry it too: a first member double[2] now rounds as in C.
