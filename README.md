@@ -6,7 +6,7 @@ Mac itself.
 
 | Rust | Patches | Release | State |
 |---|---|---|---|
-| 1.100.1 | `patches/rust-1.100.1/` (11) | `rust-1.100.1-ppc4` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
+| 1.100.1 | `patches/rust-1.100.1/` (12) | `rust-1.100.1-ppc5` | std, rustc and cargo build and run on a G5 (10.5.8); C ABI as GCC's |
 | 1.94.1 | `patches/rust-1.94.1/` (13) | `rust-1.94.1-ppc1` | same; superseded |
 
 Install with MacPorts through the [ppc-ports](https://github.com/cmstuberg/ppc-ports)
@@ -30,6 +30,10 @@ Tested on a Power Mac G5 running 10.5.8:
   structs passed and returned by value both ways, and `repr(C)` sizes and
   offsets, match GCC on Mac OS X; alignments match clang's (so bindgen's layout
   tests pass). Not handled: the power alignment rule in unions.
+- **64-bit atomics** (`AtomicU64`, since build 5): 32-bit PowerPC has no 64-bit
+  atomic instructions, so they are calls into GCC 15's `libatomic`, which uses a
+  lock: correct within a program, not lock-free (so not for signal handlers or
+  memory shared between processes). Many crates take `AtomicU64` for granted.
 - **C++ built by GCC**: Rust programs link GCC 15's `libgcc_s.1.1` (emulated
   thread-local storage) and `libatomic`, so crates that link MacPorts' LLVM or
   MLIR statically (`llvm-sys`, `mlir-sys`) work: the Vx compiler builds and
@@ -42,7 +46,10 @@ context type for 32-bit PowerPC Mac OS X (since about 0.2.17x its macOS code
 needs one per architecture: ``cannot find type `mcontext_t` ``. Upstream
 declined it, rust-lang/libc#5863: libc only supports targets rustc has), `psm` has no Mach-O assembly for it, a few crates
 call APIs newer than 10.5, and `cc` (with `mlir-sys` and `tblgen`) would link
-C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++).
+C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++),
+and `native-tls` would use Security framework calls from 10.6 and later (on
+PowerPC it takes its OpenSSL backend, as on other Unixes). Others: `objc` 0.2
+(no PowerPC message sends), `core-graphics-types`, `serial2`.
 
 `scripts/rustc-ppc-fixup` holds those fixes, each behind
 `cfg(target_arch = "powerpc")`, and applies them two ways:
@@ -54,7 +61,10 @@ C++ against libc++, which 10.5 does not have (its C++ runtime is GCC's libstdc++
 - `rustc-ppc-fixup --fix-vendor DIR`: fixes every crate under a `vendor/`
   directory, such as a Rust source tree's.
 
-It is Perl, so it runs with Leopard's own `/usr/bin/perl` (5.8.8).
+It is Perl, so it runs with Leopard's own `/usr/bin/perl` (5.8.8). Fixes that
+change a crate's dependencies (such as native-tls's) only count before cargo
+reads the manifests: the ppc-ports `cargo` runs `--fix-vendor` over vendored and
+already-extracted crates first.
 
 ## The patches (1.100.1)
 
@@ -71,6 +81,7 @@ It is Perl, so it runs with Leopard's own `/usr/bin/perl` (5.8.8).
 | 0009 | Vendored crates refreshed with `rustc-ppc-fixup --fix-vendor` (`psm` assembly that Leopard's own assembler takes too). |
 | 0010 | The power alignment rule as clang models it: such a struct keeps alignment 4 and has its size rounded up to 8 (GCC's sizes and offsets, clang's alignment); arrays of them carry it too. Replaces 0008's 8-byte alignment. |
 | 0011 | Link GCC 15's `libgcc_s.1.1` and `libatomic` after the system's `libgcc_s` (no unwinder in either). |
+| 0012 | 64-bit atomics through `libatomic` (`max_atomic_width` 64). |
 
 ## Building
 
@@ -94,7 +105,7 @@ On the build Mac:
    (`PPC_CC`/`PPC_CXX`: the Darwin PowerPC clang with the 10.5 SDK and GCC 15's
    libstdc++, see llvm-darwin-ppc)
 5. `PPC_LINK_HOST=your-ppc-mac PPC_DEPS=... scripts/build.sh rustc-1.100.1-src`
-6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 4`
+6. `PPC_LINK_HOST=your-ppc-mac scripts/package-release.sh rustc-1.100.1-src 5`
    cuts the release archive (on the PowerPC Mac, in `~/rust-release`).
 
 `ppc-remote-cc` is the linker for the PowerPC target: it copies the link's
@@ -104,7 +115,7 @@ rustc's `llvm-config` questions for the PowerPC Mac's LLVM.
 
 ### A newer Rust
 
-Apply 0001-0005, 0007, 0008, 0010 and 0011 (most hunks carry over; fix the rest by hand),
+Apply 0001-0005, 0007, 0008, 0010, 0011 and 0012 (most hunks carry over; fix the rest by hand),
 then run `scripts/rustc-ppc-fixup --fix-vendor rustc-X.Y.Z-src/vendor`: it
 applies the crate fixes to every crate version the release ships, updates their
 checksums, and lists what it changed (`CARGO_PPC_FIXUP_VERBOSE=1` also names

@@ -1,0 +1,28 @@
+From 70463bc4cbd5a13997c6f403f5854c19217c1297 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:14:09 -0700
+Subject: [PATCH 12/12] powerpc-apple-darwin: 64-bit atomics through libatomic
+
+max_atomic_width 64: LLVM turns 64-bit atomics into __atomic_*_8 calls, which GCC 15 libatomic (linked since patch 0011) implements with a lock. Correct within a program; not lock-free. Many crates assume AtomicU64.
+---
+ .../rustc_target/src/spec/targets/powerpc_apple_darwin.rs  | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+index f11e71fc3b..38d39fe717 100644
+--- a/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
++++ b/compiler/rustc_target/src/spec/targets/powerpc_apple_darwin.rs
+@@ -18,7 +18,12 @@ pub(crate) fn target() -> Target {
+         arch,
+         options: TargetOptions {
+             endian: Endian::Big,
+-            max_atomic_width: Some(32),
++            // 64-bit atomics too: 32-bit PowerPC has no 64-bit atomic instructions, so
++            // LLVM turns them into __atomic_*_8 calls, which GCC's libatomic (linked
++            // below) implements with a lock. Correct within a program; not lock-free, so
++            // not for signal handlers or memory shared between processes. Many crates
++            // take AtomicU64 for granted.
++            max_atomic_width: Some(64),
+             mcount: "\u{1}mcount".into(),
+             // libc functions std uses that Mac OS X 10.5 lacks (openat, strnlen,
+             // posix_memalign, ...) come from MacPorts' legacy-support.
