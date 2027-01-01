@@ -1,7 +1,7 @@
 From 70463bc4cbd5a13997c6f403f5854c19217c1297 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 16:14:09 -0700
-Subject: [PATCH 12/13] powerpc-apple-darwin: 64-bit atomics through libatomic
+Subject: [PATCH 12/15] powerpc-apple-darwin: 64-bit atomics through libatomic
 
 max_atomic_width 64: LLVM turns 64-bit atomics into __atomic_*_8 calls, which GCC 15 libatomic (linked since patch 0011) implements with a lock. Correct within a program; not lock-free. Many crates assume AtomicU64.
 ---

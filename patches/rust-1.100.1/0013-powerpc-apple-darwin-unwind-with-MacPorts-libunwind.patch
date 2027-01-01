@@ -1,7 +1,7 @@
 From 14f0770ddc526299f22e0456f6afec47e39c06c8 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 09:42:46 -0700
-Subject: [PATCH 13/13] powerpc-apple-darwin: unwind with MacPorts libunwind
+Subject: [PATCH 13/15] powerpc-apple-darwin: unwind with MacPorts libunwind
 
 Link /opt/local/lib/libunwind.1.dylib first instead of /usr/lib/libgcc_s.1.dylib: a DYLD_LIBRARY_PATH holding GCC libraries (some MacPorts ports set one) swaps the system libgcc_s for GCC 15 one by file name, whose unwinder fails on these frames (cargo crashed with RUST_BACKTRACE=1). MacPorts own Rust builds link this libunwind first too.
 ---

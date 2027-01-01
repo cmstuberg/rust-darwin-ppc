@@ -1,7 +1,7 @@
 From b79ad8bb972821408a674fef0637bc28a82cf53e Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 15:05:51 -0700
-Subject: [PATCH 08/13] powerpc-apple-darwin: the Mac OS X C ABI, and -L as one
+Subject: [PATCH 08/15] powerpc-apple-darwin: the Mac OS X C ABI, and -L as one
  argument
 
 Aggregates are passed by value (byval: GPRs, then the parameter area), as Apple GCC does; the 32-bit SysV rule (a pointer to a copy) was used before. repr(C) structs follow the power alignment rule (TargetDataLayout::power_alignment): a first member double/long long, or a struct starting with one, makes the struct 8-aligned; later members are placed at their unadjusted alignment. Library and framework paths go to the linker as -Ldir/-Fdir: ld64-97 misreads -L dir through Apple GCC 4.0.

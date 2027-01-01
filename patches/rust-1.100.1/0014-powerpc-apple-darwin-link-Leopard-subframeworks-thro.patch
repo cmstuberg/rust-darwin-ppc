@@ -1,0 +1,50 @@
+From 212c4dd4a1e33b61301ce818fe8f4769424b189e Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 12:39:33 -0700
+Subject: [PATCH 14/15] powerpc-apple-darwin: link Leopard subframeworks
+ through their umbrella
+
+On Mac OS X 10.5 CoreGraphics, CoreText, ImageIO, CFNetwork, LaunchServices, HIToolbox and others are still subframeworks, and ld64 refuses them (link against the umbrella instead): -framework CoreGraphics becomes -framework ApplicationServices, and so on.
+---
+ compiler/rustc_codegen_ssa/src/back/linker.rs | 21 +++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/compiler/rustc_codegen_ssa/src/back/linker.rs b/compiler/rustc_codegen_ssa/src/back/linker.rs
+index bfb5d15546..b6508323a2 100644
+--- a/compiler/rustc_codegen_ssa/src/back/linker.rs
++++ b/compiler/rustc_codegen_ssa/src/back/linker.rs
+@@ -501,6 +501,22 @@ impl<'a> GccLinker<'a> {
+     }
+ }
+ 
++/// On Mac OS X 10.5 (the PowerPC target), several frameworks that later stood alone
++/// are still subframeworks of an umbrella, which ld64 links only through it
++/// ("cannot link directly with ... Link against the umbrella framework").
++fn leopard_umbrella_framework(name: &str) -> &str {
++    match name {
++        "ATS" | "ColorSync" | "CoreGraphics" | "CoreText" | "HIServices" | "ImageIO"
++        | "LangAnalysis" | "PrintCore" | "QD" | "SpeechSynthesis" => "ApplicationServices",
++        "AE" | "CFNetwork" | "CarbonCore" | "DictionaryServices" | "LaunchServices"
++        | "Metadata" | "OSServices" | "SearchKit" => "CoreServices",
++        "CarbonSound" | "CommonPanels" | "HIToolbox" | "HTMLRendering" | "Help"
++        | "ImageCapture" | "Ink" | "NavigationServices" | "OpenScripting" | "Print"
++        | "SecurityHI" | "SpeechRecognition" => "Carbon",
++        _ => name,
++    }
++}
++
+ impl<'a> Linker for GccLinker<'a> {
+     fn cmd(&mut self) -> &mut Command {
+         &mut self.cmd
+@@ -619,6 +635,11 @@ impl<'a> Linker for GccLinker<'a> {
+             // self.link_or_cc_arg("-needed_framework").link_or_cc_arg(name);
+             self.sess.dcx().emit_warn(diagnostics::Ld64UnimplementedModifier);
+         }
++        let name = if self.sess.target.is_like_darwin && self.sess.target.arch == Arch::PowerPC {
++            leopard_umbrella_framework(name)
++        } else {
++            name
++        };
+         self.link_or_cc_args(&["-framework", name]);
+     }
+ 

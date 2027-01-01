@@ -1,0 +1,40 @@
+From 8892bd6bf1005a579059de764b283b991a7e8182 Mon Sep 17 00:00:00 2001
+From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 12:39:35 -0700
+Subject: [PATCH 15/15] cargo: exec_replace on Mac OS X 10.5
+
+Leopard refuses exec in a process with more than one thread (ENOTSUP); cargo has helper threads, so cargo run failed. Run the program as a child instead and leave with its exit status (or its signal).
+---
+ .../crates/cargo-util/src/process_builder.rs  | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/tools/cargo/crates/cargo-util/src/process_builder.rs b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+index b952f24c51..d9595b196c 100644
+--- a/src/tools/cargo/crates/cargo-util/src/process_builder.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+@@ -655,6 +655,25 @@ mod imp {
+                 error = command.exec()
+             }
+         }
++        // Mac OS X 10.5 refuses exec in a process with more than one thread
++        // (ENOTSUP; 10.6 stops the other threads instead): run the program as a
++        // child and leave with its status, as if it had replaced this process.
++        #[cfg(all(target_os = "macos", target_arch = "powerpc"))]
++        if error.raw_os_error() == Some(libc::ENOTSUP) {
++            match process_builder.build_command().status() {
++                Ok(status) => {
++                    use std::os::unix::process::ExitStatusExt;
++                    if let Some(signal) = status.signal() {
++                        unsafe {
++                            libc::signal(signal, libc::SIG_DFL);
++                            libc::raise(signal);
++                        }
++                    }
++                    std::process::exit(status.code().unwrap_or(1));
++                }
++                Err(e) => error = e,
++            }
++        }
+         if let Some(file) = file {
+             close_tempfile_and_log_error(file);
+         }

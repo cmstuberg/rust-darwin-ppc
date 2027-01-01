@@ -1,7 +1,7 @@
 From d2304485bd7de85e40be6ef0673aafc389eb4036 Mon Sep 17 00:00:00 2001
 From: Chris Stuberg <360036176+cmstuberg@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 10:10:25 -0700
-Subject: [PATCH 11/13] powerpc-apple-darwin: link GCC 15 libgcc_s.1.1 and
+Subject: [PATCH 11/15] powerpc-apple-darwin: link GCC 15 libgcc_s.1.1 and
  libatomic
 
 gcc links its runtime support library by default and rustc -nodefaultlibs leaves it out: C++ built by GCC (MacPorts LLVM/MLIR, linked by mlir-sys and the like) needs its emulated TLS (___emutls_get_address) and libatomic for 64-bit atomics (__atomic_*_8; MacPorts llvm-config does not list it). libgcc_s.1.1 has no unwinder (that is libgcc_ehs), so _Unwind_* stay bound to the system libgcc_s linked first.
